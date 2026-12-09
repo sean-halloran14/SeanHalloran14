@@ -147,6 +147,7 @@ const sunState = {
   fromX: 0, fromY: 0,      // where a glide started
   toX: 0, toY: 0,          // where it is heading
   glideStart: -1000,
+  seenJumps: null,         // getCentreJumps when last looked at (background.js)
   hasPosition: false,
   motionX: null,           // where it was last frame, for measuring its speed
   motionY: null,
@@ -301,6 +302,15 @@ function setSunTarget(seconds) {
     return;
   }
   const point = getCentrePagePoint();
+  // Was the centre point sent somewhere (a click, the SH. mark, a place)
+  // since last frame? Then glide. Without background.js's count, any big
+  // move counts.
+  let jumps = null;
+  if (typeof getCentreJumps === "function") {
+    jumps = getCentreJumps();
+  }
+  const isSent = jumps !== null && jumps !== sunState.seenJumps;
+  sunState.seenJumps = jumps;
   if (!sunState.hasPosition) {
     sunState.x = point.x;
     sunState.y = point.y;
@@ -314,13 +324,18 @@ function setSunTarget(seconds) {
   }
   const targetJump = Math.hypot(point.x - sunState.toX, point.y - sunState.toY);
   const gliding = seconds - sunState.glideStart < SUN.glide;
-  if (targetJump >= SUN.followDistance) {
-    // A big jump (a click or the SH. mark): glide there from where it is now.
+  let isJump = isSent;
+  if (jumps === null) {
+    isJump = targetJump >= SUN.followDistance;
+  }
+  if (isJump) {
+    // Sent somewhere (a click or the SH. mark): glide there from where it is
+    // now. (Flying is never taken for one, however fast a frame moves it.)
     sunState.fromX = sunState.x;
     sunState.fromY = sunState.y;
     sunState.glideStart = seconds;
   } else if (!gliding) {
-    // Small steps (flying) are followed straight away.
+    // Flying is followed straight away.
     sunState.x = point.x;
     sunState.y = point.y;
   }

@@ -30,6 +30,9 @@ const FLIGHT = {
   stickSpeed: 820,        // flight speed with the joystick pushed all the way, px/s
   touchSpeed: 0.55,       // on touch screens, holding and the joystick fly this much slower
   wheelScale: 0.9,        // orb px moved per wheel px
+  wheelEase: 14,          // how quickly a wheel nudge is flown out (per s), so a mouse
+                          // wheel's notches glide instead of stepping
+  wheelMax: 700,          // the most wheel flight that can be waiting, px
   edge: 60,               // the orb never gets closer than this to the page's edge, px
   recentreEdge: 0.3,      // when the view is within this many screens of the page's edge, the world slides back
   cameraEdge: 0.2,        // the view only moves once the orb is within this share of the screen's edge
@@ -69,6 +72,10 @@ const flightState = {
   camY: null,             // glides on fractions of a px even where scroll positions are whole
   camVX: 0,               // how fast the view is moving (px/s)
   camVY: 0,
+  wheelX: 0,              // wheel flight still to fly (page px)
+  wheelY: 0,
+  wheelVX: 0,             // how fast it's being flown (px/s)
+  wheelVY: 0,
 };
 
 const FLIGHT_KEYS = {
@@ -90,7 +97,7 @@ function getIsSteering() {
   if (flightState.isFlying || flightState.keys.size > 0 || flightState.stickX !== 0 || flightState.stickY !== 0) {
     return true;
   }
-  if (Math.hypot(flightState.vx, flightState.vy) > 30) {
+  if (Math.hypot(flightState.vx, flightState.vy) > 30 || Math.hypot(flightState.wheelX, flightState.wheelY) > 2) {
     return true;    // still coasting
   }
   return performance.now() - flightState.lastWheel < 400;
@@ -426,8 +433,13 @@ function setFlightMotion(elapsed) {
   if (typeof getIsPanelOpen === "function" && getIsPanelOpen()) {
     flightState.vx = 0;
     flightState.vy = 0;
+    flightState.wheelX = 0;
+    flightState.wheelY = 0;
+    flightState.wheelVX = 0;
+    flightState.wheelVY = 0;
     return;
   }
+  const wheel = getWheelStep(elapsed);
   const hold = getHoldVelocity();
   let targetX = 0;
   let targetY = 0;
@@ -463,7 +475,27 @@ function setFlightMotion(elapsed) {
     flightState.vx *= scale;
     flightState.vy *= scale;
   }
-  setOrbMovedBy(stepX, stepY);
+  setOrbMovedBy(stepX + wheel.x, stepY + wheel.y);
+}
+
+function getWheelStep(elapsed) {
+  // This frame's share of the wheel flight still waiting: most of it at
+  // first, less as it runs out, so each nudge eases to a stop.
+  let take = 1 - Math.exp(-FLIGHT.wheelEase * elapsed);
+  if (flightMotion.matches) {
+    take = 1;
+  }
+  const x = flightState.wheelX * take;
+  const y = flightState.wheelY * take;
+  flightState.wheelX -= x;
+  flightState.wheelY -= y;
+  if (Math.hypot(flightState.wheelX, flightState.wheelY) < 0.5) {
+    flightState.wheelX = 0;
+    flightState.wheelY = 0;
+  }
+  flightState.wheelVX = elapsed > 0 ? x / elapsed : 0;
+  flightState.wheelVY = elapsed > 0 ? y / elapsed : 0;
+  return { x: x, y: y };
 }
 
 function setWheelFlight(event) {
@@ -478,7 +510,16 @@ function setWheelFlight(event) {
   if (event.deltaMode === 1) {
     scale = scale * 16;    // lines, not px
   }
-  setOrbMovedBy(event.deltaX * scale, event.deltaY * scale);
+  // Flown out over the next few frames (setFlightMotion).
+  let x = flightState.wheelX + event.deltaX * scale;
+  let y = flightState.wheelY + event.deltaY * scale;
+  const waiting = Math.hypot(x, y);
+  if (waiting > FLIGHT.wheelMax) {
+    x = x / waiting * FLIGHT.wheelMax;
+    y = y / waiting * FLIGHT.wheelMax;
+  }
+  flightState.wheelX = x;
+  flightState.wheelY = y;
 }
 
 // ---------- The camera ----------
@@ -546,8 +587,8 @@ function setCameraFrame(elapsed) {
   let leadX = 0;
   let leadY = 0;
   if (!centre && !flightMotion.matches) {
-    leadX = flightState.vx * FLIGHT.cameraLead;
-    leadY = flightState.vy * FLIGHT.cameraLead;
+    leadX = (flightState.vx + flightState.wheelVX) * FLIGHT.cameraLead;
+    leadY = (flightState.vy + flightState.wheelVY) * FLIGHT.cameraLead;
   }
   const camX = flightState.camX;
   const camY = flightState.camY;
@@ -616,6 +657,8 @@ function setFlightStop() {
   flightState.stickY = 0;
   flightState.vx = 0;
   flightState.vy = 0;
+  flightState.wheelX = 0;
+  flightState.wheelY = 0;
   flightState.pointerId = null;
   flightState.isFlying = false;
   document.body.classList.remove("is-flying");

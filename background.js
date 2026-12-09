@@ -169,7 +169,8 @@ const BG = {
   fps: 30,                 // frames per second for the animation
   panFps: 60,              // ...and while the view pans (flight.js): the sun and moon hang
                            // at a fixed place on the screen, so they'd shudder if the
-                           // picture under them lagged behind the scrolling page
+                           // picture under them lagged behind the scrolling page (only
+                           // the cheap last step runs this often: setBackgroundViewFrame)
 
   // Click wave through the swirl layer
   rippleSpeed: 200,        // how fast the wave spreads, px per second
@@ -330,6 +331,7 @@ const swirlState = {
   sourceCanvas: document.createElement("canvas"),  // rings + rays, before warping
   centre: { x: 0, y: 0 },      // centre point on the canvas picture, page px
   centrePage: null,            // a clicked point in page px, kept across resizes
+  centreJumps: 0,              // how many times the centre point was sent somewhere (setCentrePoint)
   pictureWidth: 0,             // canvas picture size in page px (page plus margins)
   pictureHeight: 0,
   rings: [],                   // each: centre it was born at, and when
@@ -350,6 +352,7 @@ const swirlState = {
   lastFrameTime: 0,
   drawnScrollX: 0,         // the scroll when the layer was last drawn
   drawnScrollY: 0,
+  lastPanTime: 0,          // when it was last put together for a pan (ms)
   frame: 0,
 };
 
@@ -734,12 +737,20 @@ function setCentrePagePosition(pageX, pageY) {
   }
 }
 
+function getCentreJumps() {
+  // Used by sun.js: changes each time the centre point is sent somewhere (a
+  // click, the SH. mark, a place), so the orb glides there; moves by flying
+  // (setCentrePagePosition) are followed straight away, however fast.
+  return swirlState.centreJumps;
+}
+
 function setCentrePoint(clientX, clientY) {
   // Moves the centre point to a spot on the screen. Called by
   // pointer-effects.js on a left click. Rings already in flight carry on from
   // where they were born; the rays fade across to the new spot.
   const pageBox = backgroundPage.getBoundingClientRect();
   swirlState.centrePage = { x: clientX - pageBox.left, y: clientY - pageBox.top };
+  swirlState.centreJumps += 1;
   setCentreFromPage(pageBox.width, pageBox.height);
   setNewRayGroup(getSeconds());
   if (swirlState.gl) {
@@ -2908,19 +2919,29 @@ function setSwirlDrawn(now) {
 
 function setBackgroundViewFrame(now) {
   // Used by flight.js each frame, right after it moves the view: if the view
-  // panned since the layer was last drawn, draws it again now (up to
-  // BG.panFps), so the sun and moon stay put on the screen instead of
-  // sliding with the page and snapping back.
-  if (!swirlState.ready || !getIsSwirlAnimating() || getIsPlainView() || getIsInsideBuilding()) {
+  // panned since the layer was last drawn, puts it together again now (up
+  // to BG.panFps), so the sun and moon stay put on the screen instead of
+  // sliding with the page and snapping back. Only the last step runs: the
+  // rings and rays picture isn't redrawn or sent to the graphics card again
+  // (that's the slow part, on phones especially), it waits for the next
+  // animation frame (BG.fps).
+  if (!swirlState.ready || !swirlState.gl || !getIsSwirlAnimating() || getIsPlainView() || getIsInsideBuilding()) {
     return;
   }
   if (window.scrollX === swirlState.drawnScrollX && window.scrollY === swirlState.drawnScrollY) {
     return;
   }
-  if (now - swirlState.lastFrameTime < 1000 / BG.panFps - 3) {
+  if (now - swirlState.lastPanTime < 1000 / BG.panFps - 3) {
     return;
   }
-  setSwirlDrawn(now);
+  swirlState.lastPanTime = now;
+  swirlState.drawnScrollX = window.scrollX;
+  swirlState.drawnScrollY = window.scrollY;
+  const gl = swirlState.gl;
+  setSunUniform();
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
 function setSwirlMotion() {
