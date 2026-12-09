@@ -602,6 +602,9 @@ function setFlightFrame(now) {
       setSunFollow();
     }
     setCameraFrame(elapsed);
+    if (typeof setBackgroundViewFrame === "function") {
+      setBackgroundViewFrame(now);
+    }
   }
   requestAnimationFrame(setFlightFrame);
 }

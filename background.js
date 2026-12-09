@@ -167,6 +167,9 @@ const BG = {
   vortexSpin: 0,           // biggest twist, in radians (0 = no swirl round the orb)
   vortexSpeed: 0.35,       // how fast the twist swings back and forth
   fps: 30,                 // frames per second for the animation
+  panFps: 60,              // ...and while the view pans (flight.js): the sun and moon hang
+                           // at a fixed place on the screen, so they'd shudder if the
+                           // picture under them lagged behind the scrolling page
 
   // Click wave through the swirl layer
   rippleSpeed: 200,        // how fast the wave spreads, px per second
@@ -259,6 +262,7 @@ const BG = {
   resolution: 0.3,         // base canvas pixels per page pixel; lower = faster, softer
   liteResolution: 0.24,    // swirlResolution in lite mode (slow devices)
   liteFps: 24,             // fps in lite mode
+  litePanFps: 30,          // panFps in lite mode
   liteSlowness: 1.6,       // go lite if frames come this many times slower than fps
   swirlResolution: 0.36,   // same for the animated swirl layer (higher = crisper outlines, slower)
 };
@@ -344,6 +348,8 @@ const swirlState = {
   canvasHeight: 0,
   startTime: performance.now(),
   lastFrameTime: 0,
+  drawnScrollX: 0,         // the scroll when the layer was last drawn
+  drawnScrollY: 0,
   frame: 0,
 };
 
@@ -2539,6 +2545,8 @@ function setBackgroundShift(dx, dy) {
   swirlState.pendingShift = { x: dx, y: dy };
   setSwirlFrame(getSeconds());
   swirlState.pendingShift = null;
+  swirlState.drawnScrollX = window.scrollX - dx;   // drawn for the scroll it's about to have
+  swirlState.drawnScrollY = window.scrollY - dy;
 }
 
 function setBackgroundZoom(zoom) {
@@ -2843,6 +2851,7 @@ function getIsPlainView() {
 function setLiteSettings() {
   BG.swirlResolution = BG.liteResolution;
   BG.fps = BG.liteFps;
+  BG.panFps = BG.litePanFps;
   BG.shimmer = 0;
   swirlState.lite = true;
 }
@@ -2884,11 +2893,34 @@ function setSwirlAnimation(now) {
     return;
   }
   setLiteModeCheck(now);
+  setSwirlDrawn(now);
+}
+
+function setSwirlDrawn(now) {
   swirlState.lastFrameTime = now;
+  swirlState.drawnScrollX = window.scrollX;
+  swirlState.drawnScrollY = window.scrollY;
   const seconds = (now - swirlState.startTime) / 1000;
   setRingFlow(seconds);
   setCelebrationColours(seconds);
   setSwirlFrame(seconds);
+}
+
+function setBackgroundViewFrame(now) {
+  // Used by flight.js each frame, right after it moves the view: if the view
+  // panned since the layer was last drawn, draws it again now (up to
+  // BG.panFps), so the sun and moon stay put on the screen instead of
+  // sliding with the page and snapping back.
+  if (!swirlState.ready || !getIsSwirlAnimating() || getIsPlainView() || getIsInsideBuilding()) {
+    return;
+  }
+  if (window.scrollX === swirlState.drawnScrollX && window.scrollY === swirlState.drawnScrollY) {
+    return;
+  }
+  if (now - swirlState.lastFrameTime < 1000 / BG.panFps - 3) {
+    return;
+  }
+  setSwirlDrawn(now);
 }
 
 function setSwirlMotion() {
