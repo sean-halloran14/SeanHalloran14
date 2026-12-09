@@ -2212,9 +2212,24 @@ function setSunFrame(seconds) {
   }
 }
 
+function setSunFollow() {
+  // Used by flight.js every frame, right after it moves the orb: puts the
+  // orb's canvas where the orb now is, even on frames it isn't redrawn
+  // (SUN.fps), so on fast phone screens it moves as smoothly as the view.
+  if (getIsInsideBuilding() || sunMotion.matches) {
+    return;
+  }
+  const seconds = getSunSeconds();
+  setSunTarget(seconds);
+  setSunPosition(seconds);
+  setLabelPosition();
+}
+
 function setSunAnimation(now) {
   sunState.frame = requestAnimationFrame(setSunAnimation);
-  if (now - sunState.lastFrame < 1000 / SUN.fps || getIsInsideBuilding()) {
+  // A little slack: frames come a hair early or late, and without it a
+  // 60 fps screen would skip a frame now and then.
+  if (now - sunState.lastFrame < 1000 / SUN.fps - 3 || getIsInsideBuilding()) {
     return;
   }
   sunState.lastFrame = now;

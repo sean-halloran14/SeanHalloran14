@@ -33,7 +33,13 @@ const FLIGHT = {
   edge: 60,               // the orb never gets closer than this to the page's edge, px
   recentreEdge: 0.3,      // when the view is within this many screens of the page's edge, the world slides back
   cameraEdge: 0.2,        // the view only moves once the orb is within this share of the screen's edge
-  cameraEase: 6,          // how quickly the view catches up (per s)
+  cameraTime: 0.22,       // roughly how long the view takes to catch up (s); a spring, so it
+                          // eases in and out rather than lurching
+  cameraLead: 0.22,       // the view looks this many seconds ahead of a moving orb, so a
+                          // steady flight never drags the orb into the screen's edge
+  cameraMargin: 24,       // the orb's middle never gets closer than this to the screen's edge, px
+  accel: 9,               // how quickly the orb gets up to speed (per s)
+  brake: 5,               // how quickly it coasts to a stop once let go (per s)
   maxStep: 1 / 30,        // a slow frame moves things at most this many seconds' worth,
                           // so a hiccup (common on phones) never makes the view jump
 };
@@ -57,6 +63,12 @@ const flightState = {
   lastFrame: null,        // time of the previous frame (ms)
   cameraSnap: true,       // jump the view to the orb next frame
   lastWheel: -1000,       // when the wheel last nudged the orb (ms)
+  vx: 0,                  // the orb's flight speed (page px/s): eases towards what the
+  vy: 0,                  // controls ask for, so it speeds up and coasts to a stop
+  camX: null,             // where the view is, unrounded (page px), so the view
+  camY: null,             // glides on fractions of a px even where scroll positions are whole
+  camVX: 0,               // how fast the view is moving (px/s)
+  camVY: 0,
 };
 
 const FLIGHT_KEYS = {
@@ -77,6 +89,9 @@ function getIsSteering() {
   // (holding to fly, holding a key, or using the wheel)?
   if (flightState.isFlying || flightState.keys.size > 0 || flightState.stickX !== 0 || flightState.stickY !== 0) {
     return true;
+  }
+  if (Math.hypot(flightState.vx, flightState.vy) > 30) {
+    return true;    // still coasting
   }
   return performance.now() - flightState.lastWheel < 400;
 }
@@ -207,6 +222,10 @@ function setWorldShift(dx, dy) {
   if (typeof setPointerShift === "function") {
     setPointerShift(dx, dy);
   }
+  if (flightState.camX !== null) {
+    flightState.camX -= dx;
+    flightState.camY -= dy;
+  }
   window.scrollTo(window.scrollX - dx, window.scrollY - dy);
 }
 
@@ -301,16 +320,18 @@ function setFlightClickIgnored(event) {
   event.preventDefault();
 }
 
-function setHoldFlight(elapsed) {
-  // Flies the orb towards the held pointer.
+function getHoldVelocity() {
+  // The speed (page px/s) holding asks for: towards the held pointer, faster
+  // the further away it is. Null when nothing is held. Also says how far
+  // the pointer is, so the orb never flies past it.
   if (flightState.pointerId === null) {
-    return;
+    return null;
   }
   if (!flightState.isFlying) {
     const held = performance.now() - flightState.downAt;
     const moved = Math.hypot(flightState.pointerX - flightState.downX, flightState.pointerY - flightState.downY);
     if (held < FLIGHT.holdDelay && moved < FLIGHT.holdMove) {
-      return;
+      return null;
     }
     flightState.isFlying = true;
     document.body.classList.add("is-flying");
@@ -321,11 +342,10 @@ function setHoldFlight(elapsed) {
   const dy = flightState.pointerY - pageBox.top - orb.y;
   const distance = Math.hypot(dx, dy);
   if (distance < 1) {
-    return;
+    return { x: 0, y: 0, distance: distance };
   }
   const speed = Math.min(FLIGHT.maxSpeed, distance * FLIGHT.speedPerPx) * getSpeedFactor() * getTouchFactor();
-  const step = Math.min(distance, speed * elapsed);
-  setOrbMovedBy(dx / distance * step, dy / distance * step);
+  return { x: dx / distance * speed, y: dy / distance * speed, distance: distance };
 }
 
 // ---------- Keys and wheel ----------
@@ -366,7 +386,7 @@ function setKeyUp(event) {
   }
 }
 
-function setKeyFlight(elapsed) {
+function getKeyVelocity() {
   let x = 0;
   let y = 0;
   for (const key of flightState.keys) {
@@ -375,10 +395,10 @@ function setKeyFlight(elapsed) {
   }
   const length = Math.hypot(x, y);
   if (length === 0) {
-    return;
+    return null;
   }
-  const step = FLIGHT.keySpeed * elapsed * getSpeedFactor();
-  setOrbMovedBy(x / length * step, y / length * step);
+  const speed = FLIGHT.keySpeed * getSpeedFactor();
+  return { x: x / length * speed, y: y / length * speed };
 }
 
 function setFlightStick(x, y) {
@@ -387,15 +407,63 @@ function setFlightStick(x, y) {
   flightState.stickY = y;
 }
 
-function setStickFlight(elapsed) {
+function getStickVelocity() {
   // A gentle curve, so small pushes give fine control near planets.
   const push = Math.min(1, Math.hypot(flightState.stickX, flightState.stickY));
-  if (push === 0 || (typeof getIsPanelOpen === "function" && getIsPanelOpen())) {
-    return;
+  if (push === 0) {
+    return null;
   }
   const length = Math.hypot(flightState.stickX, flightState.stickY);
-  const step = FLIGHT.stickSpeed * Math.pow(push, 1.5) * elapsed * getSpeedFactor() * getTouchFactor();
-  setOrbMovedBy(flightState.stickX / length * step, flightState.stickY / length * step);
+  const speed = FLIGHT.stickSpeed * Math.pow(push, 1.5) * getSpeedFactor() * getTouchFactor();
+  return { x: flightState.stickX / length * speed, y: flightState.stickY / length * speed };
+}
+
+function setFlightMotion(elapsed) {
+  // Holding, the keys and the joystick each ask for a speed; the orb's
+  // actual speed eases towards their sum, so it picks up speed and coasts
+  // to a stop instead of starting and stopping dead. Uneven touch events
+  // are smoothed out along the way.
+  if (typeof getIsPanelOpen === "function" && getIsPanelOpen()) {
+    flightState.vx = 0;
+    flightState.vy = 0;
+    return;
+  }
+  const hold = getHoldVelocity();
+  let targetX = 0;
+  let targetY = 0;
+  let isActive = false;
+  for (const ask of [hold, getKeyVelocity(), getStickVelocity()]) {
+    if (ask !== null) {
+      targetX += ask.x;
+      targetY += ask.y;
+      isActive = true;
+    }
+  }
+  if (flightMotion.matches) {
+    flightState.vx = targetX;
+    flightState.vy = targetY;
+  } else {
+    const rate = isActive ? FLIGHT.accel : FLIGHT.brake;
+    const ease = 1 - Math.exp(-rate * elapsed);
+    flightState.vx += (targetX - flightState.vx) * ease;
+    flightState.vy += (targetY - flightState.vy) * ease;
+    if (!isActive && Math.hypot(flightState.vx, flightState.vy) < 4) {
+      flightState.vx = 0;
+      flightState.vy = 0;
+    }
+  }
+  let stepX = flightState.vx * elapsed;
+  let stepY = flightState.vy * elapsed;
+  const step = Math.hypot(stepX, stepY);
+  if (hold !== null && step > hold.distance) {
+    // Arrive at the pointer, never overshoot it.
+    const scale = step > 0 ? hold.distance / step : 0;
+    stepX *= scale;
+    stepY *= scale;
+    flightState.vx *= scale;
+    flightState.vy *= scale;
+  }
+  setOrbMovedBy(stepX, stepY);
 }
 
 function setWheelFlight(event) {
@@ -440,6 +508,21 @@ function getCameraAxisTarget(scroll, onScreen, screenSize, centre) {
   return scroll;
 }
 
+function getSpringStep(current, target, velocity, time, elapsed) {
+  // A critically damped spring (the "smooth damp" of game engines): moves
+  // current towards target, starting and stopping gently. Returns the new
+  // position and velocity.
+  const omega = 2 / time;
+  const x = omega * elapsed;
+  const decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+  const change = current - target;
+  const temp = (velocity + omega * change) * elapsed;
+  return {
+    position: target + (change + temp) * decay,
+    velocity: (velocity - omega * temp) * decay,
+  };
+}
+
 function setCameraFrame(elapsed) {
   // Moves the view only when the orb nears an edge or corner of the screen
   // (or centres it on the orb when cameraSnap is set, e.g. on load).
@@ -447,19 +530,59 @@ function setCameraFrame(elapsed) {
   if (typeof sunState !== "undefined" && sunState.hasPosition && !flightMotion.matches) {
     point = { x: sunState.x, y: sunState.y };   // where the orb is drawn (it glides)
   }
-  const pageBox = flightPage.getBoundingClientRect();
-  const centre = flightState.cameraSnap;
-  const targetX = getCameraAxisTarget(window.scrollX, pageBox.left + point.x, window.innerWidth, centre);
-  const targetY = getCameraAxisTarget(window.scrollY, pageBox.top + point.y, window.innerHeight, centre);
-  let ease = 1 - Math.exp(-FLIGHT.cameraEase * elapsed);
-  if (flightState.cameraSnap || flightMotion.matches) {
-    ease = 1;
-    flightState.cameraSnap = false;
+  // Something else scrolled the view (or this is the first frame): start from there.
+  if (flightState.camX === null || Math.abs(window.scrollX - flightState.camX) > 2 || Math.abs(window.scrollY - flightState.camY) > 2) {
+    flightState.camX = window.scrollX;
+    flightState.camY = window.scrollY;
+    flightState.camVX = 0;
+    flightState.camVY = 0;
   }
-  const x = window.scrollX + (targetX - window.scrollX) * ease;
-  const y = window.scrollY + (targetY - window.scrollY) * ease;
-  if (Math.abs(x - window.scrollX) > 0.5 || Math.abs(y - window.scrollY) > 0.5) {
-    window.scrollTo(x, y);
+  const pageBox = flightPage.getBoundingClientRect();
+  // The orb in document px (whatever the scroll), and a little ahead of
+  // it when it's flying.
+  const orbX = window.scrollX + pageBox.left + point.x;
+  const orbY = window.scrollY + pageBox.top + point.y;
+  const centre = flightState.cameraSnap;
+  let leadX = 0;
+  let leadY = 0;
+  if (!centre && !flightMotion.matches) {
+    leadX = flightState.vx * FLIGHT.cameraLead;
+    leadY = flightState.vy * FLIGHT.cameraLead;
+  }
+  const camX = flightState.camX;
+  const camY = flightState.camY;
+  const targetX = getCameraAxisTarget(camX, orbX + leadX - camX, window.innerWidth, centre);
+  const targetY = getCameraAxisTarget(camY, orbY + leadY - camY, window.innerHeight, centre);
+  if (flightState.cameraSnap || flightMotion.matches || elapsed <= 0) {
+    flightState.cameraSnap = false;
+    flightState.camX = targetX;
+    flightState.camY = targetY;
+    flightState.camVX = 0;
+    flightState.camVY = 0;
+  } else {
+    const springX = getSpringStep(camX, targetX, flightState.camVX, FLIGHT.cameraTime, elapsed);
+    const springY = getSpringStep(camY, targetY, flightState.camVY, FLIGHT.cameraTime, elapsed);
+    flightState.camX = springX.position;
+    flightState.camY = springY.position;
+    flightState.camVX = springX.velocity;
+    flightState.camVY = springY.velocity;
+    // Safety net: never let the orb itself leave the screen.
+    const margin = FLIGHT.cameraMargin;
+    flightState.camX = Math.min(orbX - margin, Math.max(orbX + margin - window.innerWidth, flightState.camX));
+    flightState.camY = Math.min(orbY - margin, Math.max(orbY + margin - window.innerHeight, flightState.camY));
+  }
+  if (Math.abs(flightState.camX - window.scrollX) > 0.05 || Math.abs(flightState.camY - window.scrollY) > 0.05) {
+    window.scrollTo(flightState.camX, flightState.camY);
+  }
+  // The browser may round or clamp the scroll: if it ended up far off (the
+  // page's edge), follow it; otherwise keep the fractions for next frame.
+  if (Math.abs(window.scrollX - flightState.camX) > 2) {
+    flightState.camX = window.scrollX;
+    flightState.camVX = 0;
+  }
+  if (Math.abs(window.scrollY - flightState.camY) > 2) {
+    flightState.camY = window.scrollY;
+    flightState.camVY = 0;
   }
 }
 
@@ -472,10 +595,12 @@ function setFlightFrame(now) {
   }
   flightState.lastFrame = now;
   if (!getIsPlainView()) {
-    setHoldFlight(elapsed);
-    setKeyFlight(elapsed);
-    setStickFlight(elapsed);
+    setFlightMotion(elapsed);
     setWorldRecentred();
+    if (typeof setSunFollow === "function") {
+      // Put the orb where it is now, this frame, before the view follows it.
+      setSunFollow();
+    }
     setCameraFrame(elapsed);
   }
   requestAnimationFrame(setFlightFrame);
@@ -486,6 +611,8 @@ function setFlightStop() {
   flightState.keys.clear();
   flightState.stickX = 0;
   flightState.stickY = 0;
+  flightState.vx = 0;
+  flightState.vy = 0;
   flightState.pointerId = null;
   flightState.isFlying = false;
   document.body.classList.remove("is-flying");

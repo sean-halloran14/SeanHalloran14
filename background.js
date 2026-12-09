@@ -2880,7 +2880,7 @@ function setLiteModeCheck(now) {
 function setSwirlAnimation(now) {
   // Runs every animation frame, drawing at most BG.fps times per second.
   swirlState.frame = requestAnimationFrame(setSwirlAnimation);
-  if (now - swirlState.lastFrameTime < 1000 / BG.fps || getIsPlainView() || getIsInsideBuilding()) {
+  if (now - swirlState.lastFrameTime < 1000 / BG.fps - 3 || getIsPlainView() || getIsInsideBuilding()) {
     return;
   }
   setLiteModeCheck(now);

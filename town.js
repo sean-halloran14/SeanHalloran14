@@ -1461,7 +1461,7 @@ function setTownAnimation(now) {
     townPrompt.hidden = true;
     return;
   }
-  if (now - townState.lastFrame < 1000 / TOWN.fps || getIsInsideBuilding()) {
+  if (now - townState.lastFrame < 1000 / TOWN.fps - 3 || getIsInsideBuilding()) {   // slack: see sun.js
     return;
   }
   townState.lastFrame = now;
