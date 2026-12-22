@@ -311,7 +311,7 @@ function setExtrasDrawn(context, seconds) {
 function setExtrasFrame(now) {
   let elapsed = 0;
   if (extrasState.lastFrame !== null) {
-    elapsed = Math.min(1 / 30, (now - extrasState.lastFrame) / 1000);   // a slow frame never jumps the orb far (as flight.js)
+    elapsed = Math.min(1 / 20, (now - extrasState.lastFrame) / 1000);   // a slow frame never jumps the orb far (as flight.js)
   }
   extrasState.lastFrame = now;
   if (!getIsPaused()) {

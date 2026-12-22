@@ -137,6 +137,7 @@ const sunContext = sunCanvas.getContext("2d");
 // at a hidden planet's own little canvas while drawing that planet.
 let drawContext = sunContext;
 const sunMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const sunTouch = window.matchMedia("(hover: none) and (pointer: coarse)");
 const planetItems = document.querySelectorAll(".planet-list > li");
 const planetLabel = document.querySelector(".planet-label");
 const planetPanel = document.querySelector(".planet-panel");
@@ -2230,6 +2231,12 @@ function setSunAnimation(now) {
   // A little slack: frames come a hair early or late, and without it a
   // 60 fps screen would skip a frame now and then.
   if (now - sunState.lastFrame < 1000 / SUN.fps - 3 || getIsInsideBuilding()) {
+    return;
+  }
+  // On phones, take turns with the background's drawing: both in one frame
+  // made every other frame late, which looked like shaking. (The orb still
+  // moves every frame: setSunFollow.)
+  if (sunTouch.matches && swirlState.lastFrameTime === now && now - sunState.lastFrame < 45) {
     return;
   }
   sunState.lastFrame = now;

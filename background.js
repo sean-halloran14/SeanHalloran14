@@ -237,6 +237,8 @@ const BG = {
   dayStart: 0.1,           // where in the day the orb starts (0 = sunrise; see dayShare)
   dayShare: 0.6,           // share of the day the sun is up (sunset at this point; the rest is night)
   dayDrift: 600,           // seconds for the day to go all the way round by itself, even sitting still
+  sourcePad: 170,          // the rings and rays are drawn on screen and this far round it, px (the live
+                           // warp and a moving view both reach past the screen's edge)
   viewPad: 100,            // the layer is only drawn on screen and this far round it, px
   tileSize: 96,            // the landscape is painted in squares this big (canvas px), a few per frame,
                            // so painting never holds up a frame
@@ -317,7 +319,6 @@ console.info("Background swirl layout: " + swirlSeed + " (pin it with BG.swirlSe
 // Everything the swirl animation needs between frames.
 const swirlState = {
   ready: false,
-  pendingShift: null,          // a world shift the view hasn't scrolled to match yet (setBackgroundShift)
   dayDrift: 0,                 // how far the day has drifted by itself (share of a day; BG.dayDrift)
   paintedDrift: 0,             // ...and how far it had when the landscape was last painted
   gl: null,
@@ -330,6 +331,10 @@ const swirlState = {
   unpaintedTiles: [],          // squares of the landscape not painted yet (off screen; setTerrainPainted)
   staleTiles: [],              // ...and ones to repaint as the day drifts
   framebuffer: null,
+  composeTexture: null,        // the finished picture, before it's copied to the screen
+  screenProgram: null,         // ...which this does
+  screenUniforms: {},
+  sourceBox: null,             // the part of the picture sourceCanvas holds (canvas px)
   origin: null,                // world px of the page's top-left corner
   uniforms: {},
   sourceCanvas: document.createElement("canvas"),  // rings + rays, before warping
@@ -407,6 +412,9 @@ function getRgba(name, strength) {
 
 function getViewPoint() {
   // The page px at the screen's top left (flight.js moves the view).
+  if (typeof flightState !== "undefined" && !getIsPlainView()) {
+    return { x: flightState.camX, y: flightState.camY };   // (asking the browser makes it lay the page out)
+  }
   const pageBox = backgroundPage.getBoundingClientRect();
   return { x: -pageBox.left, y: -pageBox.top };
 }
@@ -1029,7 +1037,27 @@ function setRays(context, seconds) {
 
 function setSwirlSource(seconds) {
   // Rings and rays at this moment in time, before the live warp.
-  const context = getDrawingContext(swirlState.sourceCanvas, BG.swirlResolution);
+  // Only the part round the screen is drawn: it's sent to the graphics card
+  // each time, which for the whole page took a phone most of a frame.
+  const ratio = BG.swirlResolution;
+  let box = { x: 0, y: 0, width: swirlState.canvasWidth, height: swirlState.canvasHeight };
+  if (swirlState.gl) {
+    const view = getViewPoint();
+    const screen = getScreenSize();
+    box = {
+      x: Math.floor((view.x + BG.margin - BG.sourcePad) * ratio),
+      y: Math.floor((view.y + BG.margin - BG.sourcePad) * ratio),
+      width: Math.ceil((screen.width + 2 * BG.sourcePad) * ratio),
+      height: Math.ceil((screen.height + 2 * BG.sourcePad) * ratio),
+    };
+  }
+  const canvas = swirlState.sourceCanvas;
+  if (canvas.width !== box.width || canvas.height !== box.height) {
+    setCanvasSize(canvas, box.width, box.height);
+  }
+  swirlState.sourceBox = box;
+  const context = getDrawingContext(canvas, ratio);
+  context.setTransform(ratio, 0, 0, ratio, -box.x, -box.y);
   setRings(context, seconds);
   setRays(context, seconds);
   if (typeof setExtrasDrawn === "function") {
@@ -1054,6 +1082,7 @@ precision mediump float;
 #endif
 
 uniform sampler2D u_image;    // rings and rays
+uniform vec4 u_imageBox;      // the part of the picture they cover: x, y, width, height (canvas px)
 uniform sampler2D u_base;     // the cel-shaded background picture
 uniform float u_auroraFlow;   // how far the background's bands sway
 uniform vec2 u_size;          // canvas size in canvas pixels
@@ -1202,10 +1231,10 @@ void main() {
 
   // Colour fringe: red is read a little further out from the centre point
   // and blue a little further in, like an old 3D print.
-  vec2 uv = samplePosition / u_size;
+  vec2 uv = (samplePosition - u_imageBox.xy) / u_imageBox.zw;
   vec2 outward = vec2(0.0);
   if (centreDistance > 0.001) {
-    outward = fromCentre / centreDistance * u_split / u_size;
+    outward = fromCentre / centreDistance * u_split / u_imageBox.zw;
   }
   vec4 middle = texture2D(u_image, clamp(uv, 0.0, 1.0));
   vec4 outer = texture2D(u_image, clamp(uv + outward, 0.0, 1.0));
@@ -2145,6 +2174,22 @@ void main() {
 }
 `;
 
+// Copies the finished picture to the screen, moved by exactly how far the view
+// has panned (fractions of a canvas px too).
+const SCREEN_FRAGMENT_SHADER = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform sampler2D u_picture;
+uniform vec2 u_corner;        // the screen's bottom-left corner in the picture (0-1)
+uniform vec2 u_pixel;         // one screen px in the picture (0-1)
+void main() {
+  gl_FragColor = texture2D(u_picture, u_corner + gl_FragCoord.xy * u_pixel);
+}
+`;
+
 function getCompiledShader(gl, type, source) {
   const shader = gl.createShader(type);
   gl.shaderSource(shader, source);
@@ -2196,7 +2241,7 @@ function setSwirlRenderer() {
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
 
   const names = [
-    "u_image", "u_size", "u_time", "u_seed", "u_swirl", "u_strength", "u_curl",
+    "u_image", "u_imageBox", "u_size", "u_time", "u_seed", "u_swirl", "u_strength", "u_curl",
     "u_detail", "u_speed", "u_spin", "u_vortexSpeed", "u_vortex",
     "u_ripples", "u_rippleShape", "u_rippleStrength", "u_breathe", "u_hue", "u_split",
     "u_auroraShape", "u_auroraLook", "u_base", "u_auroraFlow", "u_worldOffset", "u_shimmer", "u_riverFlow",
@@ -2215,6 +2260,11 @@ function setSwirlRenderer() {
   swirlState.texture = texture;
   // The live layer now paints the background too, so the still copy is hidden.
   document.body.classList.add("has-live-background");
+  // The live picture stays put on the screen, behind the page, and draws the
+  // world where the view is (styles.css). If it moved with the page, its
+  // place and its contents would have to change in the very same frame when
+  // the world slides back (setBackgroundShift), or the landscape would jump.
+  backgroundPage.before(swirlCanvas);
 }
 
 // ---------- The landscape (WebGL) ----------
@@ -2254,9 +2304,15 @@ function setTerrainRenderer(gl) {
   // and a framebuffer to draw into them.
   const terrain = getLinkedProgram(gl, TERRAIN_FRAGMENT_SHADER);
   const copy = getLinkedProgram(gl, COPY_FRAGMENT_SHADER);
-  if (!terrain || !copy) {
+  const screen = getLinkedProgram(gl, SCREEN_FRAGMENT_SHADER);
+  if (!terrain || !copy || !screen) {
     return false;
   }
+  swirlState.screenProgram = screen;
+  for (const name of ["u_picture", "u_corner", "u_pixel"]) {
+    swirlState.screenUniforms[name] = gl.getUniformLocation(screen, name);
+  }
+  swirlState.composeTexture = getTerrainTexture(gl);
   swirlState.terrainProgram = terrain;
   swirlState.copyProgram = copy;
   swirlState.terrainTextures = [getTerrainTexture(gl), getTerrainTexture(gl)];
@@ -2542,18 +2598,24 @@ function getShiftedTiles(tiles, shiftX, shiftY) {
   return kept;
 }
 
+function getScreenSize() {
+  // The live picture's size (css px): at least the screen's, and on phones
+  // tall enough for when the browser's bars tuck away.
+  return {
+    width: Math.max(window.innerWidth, swirlState.gl ? swirlCanvas.width : 0),
+    height: Math.max(window.innerHeight, swirlState.gl ? swirlCanvas.height : 0),
+  };
+}
+
 function getViewBox(pad) {
   // The part of the picture on screen, and pad page px round it (canvas px).
   const view = getViewPoint();
-  if (swirlState.pendingShift) {
-    view.x -= swirlState.pendingShift.x;
-    view.y -= swirlState.pendingShift.y;
-  }
+  const screen = getScreenSize();
   const ratio = BG.swirlResolution;
   const left = Math.max(0, Math.floor((view.x + BG.margin - pad) * ratio));
   const top = Math.max(0, Math.floor((view.y + BG.margin - pad) * ratio));
-  const right = Math.min(swirlState.canvasWidth, Math.ceil((view.x + BG.margin + window.innerWidth + pad) * ratio));
-  const bottom = Math.min(swirlState.canvasHeight, Math.ceil((view.y + BG.margin + window.innerHeight + pad) * ratio));
+  const right = Math.min(swirlState.canvasWidth, Math.ceil((view.x + BG.margin + screen.width + pad) * ratio));
+  const bottom = Math.min(swirlState.canvasHeight, Math.ceil((view.y + BG.margin + screen.height + pad) * ratio));
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top), viewX: view.x, viewY: view.y };
 }
 
@@ -2599,7 +2661,7 @@ function setTerrain() {
   // Starts the whole landscape afresh (on layout): what's on screen now,
   // the rest over the next frames.
   const gl = swirlState.gl;
-  for (const texture of swirlState.terrainTextures) {
+  for (const texture of [...swirlState.terrainTextures, swirlState.composeTexture]) {
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, swirlState.canvasWidth, swirlState.canvasHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   }
@@ -2695,12 +2757,12 @@ function setBackgroundShift(dx, dy) {
     setVortexUniform();
     setWorldUniform();
   }
-  // This frame is drawn before flight.js moves the view to match the
-  // shift, so the page is still where it was on screen: the sun allows for
-  // where it's about to be (setSunUniform).
-  swirlState.pendingShift = { x: dx, y: dy };
-  setSwirlFrame(getSeconds());
-  swirlState.pendingShift = null;
+  // The rings and rays picture still holds the same bit of the world.
+  if (swirlState.sourceBox) {
+    swirlState.sourceBox.x -= Math.round(dx * BG.swirlResolution);
+    swirlState.sourceBox.y -= Math.round(dy * BG.swirlResolution);
+  }
+  swirlState.drawnViewX = null;   // put it together again once flight.js has moved the view
 }
 
 function setBackgroundZoom(zoom) {
@@ -2878,12 +2940,8 @@ function setSunUniform() {
   // from the middle of the screen (getSkyPlace). Their height is a real
   // height in the landscape, so flying up or down moves them on the screen
   // like the mountains (off it, if the orb goes far enough).
-  const box = backgroundPage.getBoundingClientRect();
-  const pageBox = { left: box.left, top: box.top };
-  if (swirlState.pendingShift) {
-    pageBox.left += swirlState.pendingShift.x;
-    pageBox.top += swirlState.pendingShift.y;
-  }
+  const view = getViewPoint();
+  const pageBox = { left: -view.x, top: -view.y };
   const width = window.innerWidth;
   const viewX = width / 2 - pageBox.left;   // the middle of the screen, page px
   const day = getDayAt(viewX);
@@ -2921,10 +2979,10 @@ function setSunUniform() {
 
 function setSwirlFrame(seconds) {
   // Draws the swirl layer for one moment in time.
-  setSwirlSource(seconds);
   const gl = swirlState.gl;
 
   if (!gl) {
+    setSwirlSource(seconds);
     // No WebGL: show a still, CPU-warped version instead.
     const context = swirlCanvas.getContext("2d");
     context.clearRect(0, 0, swirlCanvas.width, swirlCanvas.height);
@@ -2939,31 +2997,55 @@ function setSwirlFrame(seconds) {
   } else {
     setTerrainPainted(Infinity, Infinity);
   }
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, swirlState.texture);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, swirlState.sourceCanvas);
+  setSwirlSourceSent(seconds);
   gl.uniform1f(swirlState.uniforms.u_time, seconds);
   setSwirlComposed();
 }
 
+function setSwirlSourceSent(seconds) {
+  // Draws the rings and rays and sends them to the graphics card.
+  const gl = swirlState.gl;
+  setSwirlSource(seconds);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, swirlState.texture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, swirlState.sourceCanvas);
+}
+
 function setSwirlComposed() {
-  // The last step: puts the landscape, rings, rays, sun and moon together on
-  // screen. Only the part that shows is drawn (about a fifth of the
-  // picture); setBackgroundViewFrame draws it again whenever the view moves.
-  // With reduced motion nothing redraws it, so all of it is drawn.
+  // The last step: puts the landscape, rings, rays, sun and moon together
+  // (only the part that shows, about a fifth of the picture), then copies
+  // that to the screen. setBackgroundViewFrame does it again whenever the
+  // view moves.
   const gl = swirlState.gl;
   const box = getViewBox(BG.viewPad);
+  const source = swirlState.sourceBox;
+  const height = swirlState.canvasHeight;
+  const ratio = BG.swirlResolution;
   swirlState.drawnViewX = box.viewX;
   swirlState.drawnViewY = box.viewY;
+  setTerrainTarget(swirlState.composeTexture);
+  gl.useProgram(swirlState.program);
+  gl.uniform4f(swirlState.uniforms.u_imageBox, source.x, source.y, source.width, source.height);
   setSunUniform();
-  if (getIsSwirlAnimating()) {
-    gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(box.x, swirlState.canvasHeight - box.y - box.height, box.width, box.height);   // (y goes up here)
-  }
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(box.x, height - box.y - box.height, box.width, box.height);   // (y goes up here)
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.disable(gl.SCISSOR_TEST);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, swirlCanvas.width, swirlCanvas.height);
+  gl.useProgram(swirlState.screenProgram);
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, swirlState.composeTexture);
+  gl.uniform1i(swirlState.screenUniforms.u_picture, 2);
+  gl.uniform2f(
+    swirlState.screenUniforms.u_corner,
+    (box.viewX + BG.margin) * ratio / swirlState.canvasWidth,
+    1 - (box.viewY + BG.margin + swirlCanvas.height) * ratio / height
+  );
+  gl.uniform2f(swirlState.screenUniforms.u_pixel, ratio / swirlState.canvasWidth, ratio / height);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  setTerrainDone();
 }
 
 function getIsSwirlAnimating() {
@@ -3081,18 +3163,28 @@ function setSwirlDrawn(now) {
 
 function setBackgroundViewFrame() {
   // Used by flight.js each frame, right after it moves the view: if the view
-  // panned since the layer was last drawn, puts it together again now, so
-  // the sun and moon stay put on the screen instead of sliding with the page
-  // and snapping back (every frame, however fast the screen refreshes). Only
-  // the last step runs: the rings and rays picture isn't redrawn or sent to
-  // the graphics card again (that's the slow part, on phones especially), it
-  // waits for the next animation frame (BG.fps).
-  if (!getIsSwirlAnimating() || getIsPlainView() || getIsInsideBuilding()) {
+  // panned since the layer was last drawn, puts it together again now, so it
+  // moves with everything on the page (every frame, however fast the screen
+  // refreshes). The rings and rays aren't redrawn (that's the slow part):
+  // they wait for the next animation frame (BG.fps), unless the view has
+  // left the part of them that's drawn.
+  if (!swirlState.ready || !swirlState.gl || getIsPlainView() || getIsInsideBuilding()) {
     return;
   }
   const view = getViewPoint();
-  if (Math.abs(view.x - swirlState.drawnViewX) < 0.01 && Math.abs(view.y - swirlState.drawnViewY) < 0.01) {
+  if (swirlState.drawnViewX !== null && Math.abs(view.x - swirlState.drawnViewX) < 0.01 && Math.abs(view.y - swirlState.drawnViewY) < 0.01) {
     return;
+  }
+  if (!getIsSwirlAnimating()) {
+    setSwirlFrame(getSeconds());   // reduced motion: nothing else redraws it
+    return;
+  }
+  const reach = BG.sourcePad - 70;   // (the warp needs the rest)
+  const source = swirlState.sourceBox;
+  const awayX = source === null ? Infinity : view.x + BG.margin - BG.sourcePad - source.x / BG.swirlResolution;
+  const awayY = source === null ? Infinity : view.y + BG.margin - BG.sourcePad - source.y / BG.swirlResolution;
+  if (Math.abs(awayX) > reach || Math.abs(awayY) > reach) {
+    setSwirlSourceSent(getSeconds());
   }
   setTerrainPainted(0, 0);
   setSwirlComposed();
@@ -3148,9 +3240,15 @@ function setPageBackground() {
   const swirlRandom = getSeededRandom(swirlSeed + 3000);
   const swirlWidth = Math.ceil(width * BG.swirlResolution);
   const swirlHeight = Math.ceil(height * BG.swirlResolution);
-  setCanvasSize(swirlCanvas, swirlWidth, swirlHeight);
-  setCanvasPlacement(swirlCanvas);
-  setCanvasSize(swirlState.sourceCanvas, swirlWidth, swirlHeight);
+  if (swirlState.gl) {
+    // One canvas px per css px, filling the screen (styles.css).
+    setCanvasSize(swirlCanvas, swirlCanvas.offsetWidth || window.innerWidth, swirlCanvas.offsetHeight || window.innerHeight);
+  } else {
+    setCanvasSize(swirlCanvas, swirlWidth, swirlHeight);
+    setCanvasPlacement(swirlCanvas);
+  }
+  swirlState.sourceBox = null;   // drawn afresh at the new size
+  swirlState.drawnViewX = null;
   swirlState.canvasWidth = swirlWidth;
   swirlState.canvasHeight = swirlHeight;
   swirlState.pictureWidth = width;

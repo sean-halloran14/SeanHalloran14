@@ -52,6 +52,7 @@ const TOWN = {
   ink: 5,                  // outline width, landscape px (about the painting's own ink line)
   pathWidth: 46,           // the path from each building's doors down to the shore, landscape px
   fps: 30,
+  touchFps: 12,            // ...on phones: only their smoke and lights move, and drawing them is slow
   promptReach: 40,         // flying the orb this close to a building (page px) pops up the invitation to go in
   promptKeys: "Press Enter or click here to go inside",
   promptTouch: "Tap here to go inside",
@@ -155,6 +156,7 @@ function setTownPlaces() {
       zoom: null,
       ratio: null,
       frontPines: null,
+      lastDrawn: 0,        // ms (0 = not since it came on screen)
     }));
   }
 }
@@ -1321,23 +1323,49 @@ function setTownZoom() {
   }
 }
 
+function setTownShown(place, placement) {
+  // Hides a place's canvas while it's well off screen; returns whether it shows.
+  const view = getViewPoint();
+  const screenLeft = placement.left - view.x;
+  const screenTop = placement.top - view.y;
+  const width = (place.right - place.left) * placement.base.scale;
+  const height = (TOWN.bottom - TOWN.top) * placement.base.scale;
+  const onScreen = screenLeft < window.innerWidth + 50 && screenLeft + width > -50
+    && screenTop < window.innerHeight + 50 && screenTop + height > -50;
+  if (place.canvas.hidden === onScreen) {
+    place.canvas.hidden = !onScreen;
+  }
+  if (!onScreen) {
+    place.lastDrawn = 0;
+  }
+  return onScreen;
+}
+
+function getTownDue(now) {
+  // The place that most needs drawing this frame, or null. Only one is drawn
+  // per frame, and on phones not in a frame the background is drawn in
+  // (unless it's kept waiting), so no frame has too much to do.
+  const wait = 1000 / (townTouch.matches ? TOWN.touchFps : TOWN.fps) - 3;
+  let due = null;
+  for (const place of townState.places) {
+    if (!setTownShown(place, setTownPlacement(place)) || now - place.lastDrawn < wait) {
+      continue;
+    }
+    if (due === null || place.lastDrawn < due.lastDrawn) {
+      due = place;
+    }
+  }
+  if (due && due.lastDrawn > 0 && townTouch.matches && swirlState.lastFrameTime === now && now - due.lastDrawn < wait + 60) {
+    return null;
+  }
+  return due;
+}
+
 function setTownPlaceFrame(place, seconds) {
   setTownCanvasSize(place);
   const placement = setTownPlacement(place);
   const base = placement.base;
-  const left = placement.left;
-  const top = placement.top;
-
-  // Skip the drawing while the place is well off screen.
-  const pageBox = townPage.getBoundingClientRect();
-  const screenLeft = pageBox.left + left;
-  const screenTop = pageBox.top + top;
-  const width = (place.right - place.left) * base.scale;
-  const height = (TOWN.bottom - TOWN.top) * base.scale;
-  const onScreen = screenLeft < window.innerWidth + 50 && screenLeft + width > -50
-    && screenTop < window.innerHeight + 50 && screenTop + height > -50;
-  place.canvas.hidden = !onScreen;
-  if (!onScreen) {
+  if (!setTownShown(place, placement)) {
     return;
   }
 
@@ -1470,14 +1498,18 @@ function setTownAnimation(now) {
     townPrompt.hidden = true;
     return;
   }
-  if (now - townState.lastFrame < 1000 / TOWN.fps - 3 || getIsInsideBuilding()) {   // slack: see sun.js
+  if (getIsInsideBuilding()) {
+    return;
+  }
+  const due = getTownDue(now);
+  if (due) {
+    due.lastDrawn = now;
+    setTownPlaceFrame(due, townMotion.matches ? 0 : (now - townState.startTime) / 1000);
+  }
+  if (now - townState.lastFrame < 1000 / TOWN.fps - 3) {   // slack: see sun.js
     return;
   }
   townState.lastFrame = now;
-  const seconds = townMotion.matches ? 0 : (now - townState.startTime) / 1000;
-  for (const place of townState.places) {
-    setTownPlaceFrame(place, seconds);
-  }
   setTownPrompt();
 }
 

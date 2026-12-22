@@ -47,7 +47,7 @@ const FLIGHT = {
   cameraMargin: 24,       // the orb's middle never gets closer than this to the screen's edge, px
   accel: 9,               // how quickly the orb gets up to speed (per s)
   brake: 5,               // how quickly it coasts to a stop once let go (per s)
-  maxStep: 1 / 30,        // a slow frame moves things at most this many seconds' worth,
+  maxStep: 1 / 20,        // a very slow frame moves things at most this many seconds' worth,
                           // so a hiccup (common on phones) never makes the view jump
 };
 

@@ -104,6 +104,16 @@ body {
 /* When WebGL is available, the live layer paints the background itself (with
    its aurora motion), so the still copy is hidden. */
 .has-live-background .page-bg-base { visibility: hidden; animation: none; }
+/* It stays put on the screen, behind the page (background.js). vh, not %:
+   on phones that's the height with the browser's bars tucked away. */
+.has-live-background .page-bg-swirls {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100vw;
+  height: 100vh;
+}
+.has-live-background .page { background: none; }
 
 @keyframes bg-drift-base {
   0%   { transform: translate3d(-24px, -16px, 0) scale(1.02); }

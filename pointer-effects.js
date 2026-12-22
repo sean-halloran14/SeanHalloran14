@@ -115,6 +115,11 @@ function setPointerShift(dx, dy) {
 }
 
 function setTrailPoint(event) {
+  // Not for the thumb on the joystick: it hides the trail, and drawing one
+  // the size of the screen every frame costs a phone dearly.
+  if (event.target && event.target.closest && event.target.closest(".joystick")) {
+    return;
+  }
   const now = performance.now();
   const x = event.clientX + getViewPoint().x;
   const y = event.clientY + getViewPoint().y;
