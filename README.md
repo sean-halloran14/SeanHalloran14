@@ -10,7 +10,7 @@ the Map button (or M) shows them on a map, and clicking one fast travels you str
 `BG.zoom` in `background.js` (0.6) sets how zoomed out everything is. The orb roams freely round the
 screen and the view only pans when it nears an edge; the SH. mark flies it home. No build step.
 
-Files: `index.html`, `styles.css`, `background.js`, `sun.js`, `town.js`, `office.js`, `places.js`, `map.js`, `flight.js`, `extras.js`, `joystick.js`, `zoom.js`, `plain-view.js`, `pointer-effects.js`, and the project pages in `projects/`.
+Files: `index.html`, `styles.css`, `background.js`, `sun.js`, `town.js`, `office.js`, `places.js`, `map.js`, `flight.js`, `extras.js`, `joystick.js`, `zoom.js`, `plain-view.js`, `pointer-effects.js`, `loading.js`, and the project pages in `projects/`.
 
 ## Project pages
 
@@ -84,7 +84,8 @@ names or data.
   and the breathing, melting warp; the sky sways and brightens like the northern lights (the
   `aurora...` settings) and glints drift over the water (`waterGlints`). Without WebGL a still
   tie-dye picture shows instead.
-  - Loading: the page shows at once over a plain sky (`styles.css`) while the graphics card gets the
+  - Loading: the page works at once, under a loading screen (`loading.js`, which waits for the
+    landscape, buildings and fonts to be drawn; settings in `LOADING`), while the graphics card gets the
     shaders ready in the background (`setSwirlRendererStarted`). Windows' shader compiler copies every
     function out at each place it's called and unrolls every loop, which once took over a minute. So the
     landscape shader is compiled as three smaller programs (sky, mountains, forest: `PART`), its loops

@@ -25,6 +25,15 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <!-- Covers the page until the landscape, buildings and fonts are drawn
+       (loading.js). -->
+  <div class="loading" role="status">
+    <img class="loading-face" src="favicon.svg" alt="" width="120" height="120">
+    <p class="loading-name">Sean Halloran</p>
+    <p class="loading-text">Painting the mountains<span class="loading-dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span></p>
+  </div>
+  <noscript><style>.loading { display: none; }</style></noscript>
+
   <!-- The whole site is one interactive screen: a glowing orb with planets
        circling it. Each planet opens one item from the list below (projects,
        About, Contact). Colours are defined in styles.css :root. -->
@@ -230,5 +239,6 @@
   <script src="zoom.js"></script>
   <script src="plain-view.js"></script>
   <script src="pointer-effects.js"></script>
+  <script src="loading.js"></script>
 </body>
 </html>

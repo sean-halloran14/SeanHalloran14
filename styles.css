@@ -1030,3 +1030,51 @@ body.is-flying { cursor: crosshair; user-select: none; }
 @media (prefers-reduced-motion: reduce) {
   .map-card, .map-you-dot { animation: none; }
 }
+
+/* ---------- Loading screen (loading.js) ----------
+   Only transforms and opacity move, so it stays smooth while the page is busy
+   getting ready. If the scripts fail, it still goes by itself (loading-give-up). */
+.loading {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(#bfe9d6, #f3e3cf 55%, #f4bccb);
+  color: var(--brown-deep);
+  text-align: center;
+  touch-action: none;
+  animation: loading-give-up 0.5s ease 12s forwards;
+}
+.loading.is-done {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+.loading-face { animation: loading-bob 1.6s ease-in-out infinite alternate; will-change: transform; }
+.loading-name {
+  margin: 14px 0 0;
+  font: 700 1.7rem "Space Grotesk", system-ui, sans-serif;
+}
+.loading-text { margin: 4px 0 0; color: var(--ink-soft); }
+.loading-dots i { font-style: normal; animation: loading-dot 1.2s ease-in-out infinite; will-change: opacity; }
+.loading-dots i:nth-child(2) { animation-delay: 0.2s; }
+.loading-dots i:nth-child(3) { animation-delay: 0.4s; }
+.is-plain .loading { display: none; }
+@keyframes loading-bob {
+  from { transform: translateY(5px) rotate(-3deg); }
+  to   { transform: translateY(-7px) rotate(3deg); }
+}
+@keyframes loading-dot {
+  0%, 100% { opacity: 0.2; }
+  50%      { opacity: 1; }
+}
+@keyframes loading-give-up {
+  to { opacity: 0; visibility: hidden; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loading-face, .loading-dots i { animation: none; }
+  .loading.is-done { transition: none; }
+}
