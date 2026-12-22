@@ -22,17 +22,90 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-  <link rel="stylesheet" href="styles.css">
+  <!-- The loading screen's styles are here, not in styles.css, and nothing
+       above holds the page up, so it's the first thing painted. Only transforms
+       and opacity move, so it stays smooth while the page is busy. If the
+       scripts fail, it still goes by itself (loading-give-up). -->
+  <style>
+    html { background: #bfe9d6; }
+    .loading {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(#bfe9d6, #f3e3cf 55%, #f4bccb);
+      color: #2a1d14;
+      font-family: system-ui, sans-serif;   /* not a web font: it would change halfway */
+      line-height: 1.5;
+      text-align: center;
+      touch-action: none;
+      animation: loading-give-up 0.4s ease 15s forwards;
+    }
+    .loading.is-done { opacity: 0; pointer-events: none; transition: opacity 0.35s ease; }
+    .loading-face { width: 120px; height: 120px; animation: loading-bob 1.6s ease-in-out infinite alternate; will-change: transform; }
+    .loading-name { margin: 14px 0 0; font-size: 27px; font-weight: 700; }
+    .loading-text { margin: 4px 0 0; font-size: 16px; color: #5a4838; }
+    .loading-dots i { font-style: normal; animation: loading-dot 1.2s ease-in-out infinite; will-change: opacity; }
+    .loading-dots i:nth-child(2) { animation-delay: 0.2s; }
+    .loading-dots i:nth-child(3) { animation-delay: 0.4s; }
+    .is-work-link .loading { display: none; }
+    @keyframes loading-bob { from { transform: translateY(5px) rotate(-3deg); } to { transform: translateY(-7px) rotate(3deg); } }
+    @keyframes loading-dot { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
+    @keyframes loading-give-up { to { opacity: 0; visibility: hidden; } }
+    @media (prefers-reduced-motion: reduce) {
+      .loading-face, .loading-dots i { animation: none; }
+      .loading.is-done { transition: none; }
+    }
+  </style>
+  <script>
+    // #work opens the plain page (plain-view.js), which needs no loading screen.
+    if (location.hash === "#work") { document.documentElement.classList.add("is-work-link"); }
+  </script>
+  <link rel="preload" href="styles.css" as="style">
+  <link rel="preload" href="background.js" as="script">
+  <link rel="preload" href="sun.js" as="script">
+  <link rel="preload" href="town.js" as="script">
+  <link rel="preload" href="office.js" as="script">
+  <link rel="preload" href="places.js" as="script">
+  <link rel="preload" href="map.js" as="script">
+  <link rel="preload" href="flight.js" as="script">
+  <link rel="preload" href="joystick.js" as="script">
+  <link rel="preload" href="extras.js" as="script">
+  <link rel="preload" href="zoom.js" as="script">
+  <link rel="preload" href="plain-view.js" as="script">
+  <link rel="preload" href="pointer-effects.js" as="script">
+  <link rel="preload" href="loading.js" as="script">
 </head>
 <body>
-  <!-- Covers the page until the landscape, buildings and fonts are drawn
-       (loading.js). -->
+  <!-- Covers the page until the landscape is drawn and running smoothly
+       (loading.js). The face is favicon.svg, written out so there's nothing to
+       wait for. -->
   <div class="loading" role="status">
-    <img class="loading-face" src="favicon.svg" alt="" width="120" height="120">
+    <svg class="loading-face" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="-17.5 -18.5 35 35">
+      <g stroke="#2a1d14" stroke-opacity="0.9" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M-13 15 Q-13 3 0 3 Q13 3 13 15 Z" fill="#3f7d4b" stroke-width="2.2"/>
+        <ellipse cx="0" cy="-5" rx="7.5" ry="8.5" fill="#f2b48e" stroke-width="2"/>
+        <g fill="#5a3923" stroke-width="1.4">
+          <circle cx="-6" cy="-11" r="3.6"/>
+          <circle cx="-1" cy="-13.5" r="4"/>
+          <circle cx="5" cy="-12" r="3.6"/>
+          <circle cx="-8" cy="-6" r="2.4"/>
+          <circle cx="8" cy="-7" r="2.4"/>
+        </g>
+        <path d="M-3.5 -1 Q0 2.5 3.5 -1" fill="none" stroke-width="1.4"/>
+      </g>
+      <rect x="-5.6" y="-7" width="4.6" height="3.2" rx="1.2" fill="#1b1d2b"/>
+      <rect x="1" y="-7" width="4.6" height="3.2" rx="1.2" fill="#1b1d2b"/>
+    </svg>
     <p class="loading-name">Sean Halloran</p>
     <p class="loading-text">Painting the mountains<span class="loading-dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span></p>
   </div>
   <noscript><style>.loading { display: none; }</style></noscript>
+  <!-- Down here so the loading screen doesn't wait for it. -->
+  <link rel="stylesheet" href="styles.css">
 
   <!-- The whole site is one interactive screen: a glowing orb with planets
        circling it. Each planet opens one item from the list below (projects,
@@ -227,18 +300,35 @@
   <!-- Cursor trail and click ripples; drawn by pointer-effects.js. -->
   <canvas class="pointer-effects" aria-hidden="true"></canvas>
 
-  <script src="background.js"></script>
-  <script src="sun.js"></script>
-  <script src="town.js"></script>
-  <script src="office.js"></script>
-  <script src="places.js"></script>
-  <script src="map.js"></script>
-  <script src="flight.js"></script>
-  <script src="joystick.js"></script>
-  <script src="extras.js"></script>
-  <script src="zoom.js"></script>
-  <script src="plain-view.js"></script>
-  <script src="pointer-effects.js"></script>
-  <script src="loading.js"></script>
+  <script>
+    // The scripts start once the loading screen is on the screen (two frames
+    // on; sooner in a background tab, which draws none): starting the graphics
+    // card can hold the browser up for a second. They run in this order.
+    (function () {
+      const scripts = [
+        "background.js", "sun.js", "town.js", "office.js", "places.js", "map.js", "flight.js",
+        "joystick.js", "extras.js", "zoom.js", "plain-view.js", "pointer-effects.js", "loading.js"
+      ];
+      let started = false;
+      function setScriptsStarted() {
+        if (started) {
+          return;
+        }
+        started = true;
+        for (const name of scripts) {
+          const script = document.createElement("script");
+          script.src = name;
+          script.async = false;   // keeps them in order
+          document.body.append(script);
+        }
+      }
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          setTimeout(setScriptsStarted, 0);
+        });
+      });
+      setTimeout(setScriptsStarted, 300);
+    })();
+  </script>
 </body>
 </html>

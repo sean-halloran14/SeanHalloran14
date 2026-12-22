@@ -84,8 +84,10 @@ names or data.
   and the breathing, melting warp; the sky sways and brightens like the northern lights (the
   `aurora...` settings) and glints drift over the water (`waterGlints`). Without WebGL a still
   tie-dye picture shows instead.
-  - Loading: the page works at once, under a loading screen (`loading.js`, which waits for the
-    landscape, buildings and fonts to be drawn; settings in `LOADING`), while the graphics card gets the
+  - Loading: `index.html` shows the loading screen before anything else (its styles and picture are in
+    the page itself), then starts the scripts: a new script goes in the list at the end of the page and
+    among the preloads at the top. `loading.js` lifts it once the whole landscape is painted and frames
+    come on time (settings in `LOADING`). Meanwhile the graphics card gets the
     shaders ready in the background (`setSwirlRendererStarted`). Windows' shader compiler copies every
     function out at each place it's called and unrolls every loop, which once took over a minute. So the
     landscape shader is compiled as three smaller programs (sky, mountains, forest: `PART`), its loops

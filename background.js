@@ -243,6 +243,7 @@ const BG = {
   tileSize: 96,            // the landscape is painted in squares this big (canvas px), a few per frame,
                            // so painting never holds up a frame
   tilesPerFrame: 4,        // newly uncovered squares painted per drawn frame
+  coveredTilesPerFrame: 16, // ...and under the loading screen (loading.js), to be done before it goes
   repaintsPerFrame: 2,     // squares repainted per drawn frame as the day's colours drift
   dayRepaint: 0.008,       // repaint the landscape's colours once the day has drifted this far (share of a day)
   twilightFlush: 1,        // how much sunrise and sunset flush the colours (0 = not at all)
@@ -330,6 +331,7 @@ const swirlState = {
   terrainTextures: [],         // [current landscape, spare]
   terrainUniforms: new Map(),  // each one's settings' locations (asking the graphics card each time is slow)
   unpaintedTiles: [],          // squares of the landscape not painted yet (off screen; setTerrainPainted)
+  isCovered: false,            // the loading screen is up (loading.js)
   staleTiles: [],              // ...and ones to repaint as the day drifts
   framebuffer: null,
   composeTexture: null,        // the finished picture, before it's copied to the screen
@@ -3073,7 +3075,7 @@ function setSwirlFrame(seconds) {
 
   setDayDrift(seconds);
   if (getIsSwirlAnimating()) {
-    setTerrainPainted(BG.tilesPerFrame, BG.repaintsPerFrame);
+    setTerrainPainted(swirlState.isCovered ? BG.coveredTilesPerFrame : BG.tilesPerFrame, BG.repaintsPerFrame);
   } else {
     setTerrainPainted(Infinity, Infinity);
   }
@@ -3202,7 +3204,8 @@ function setLiteMode() {
 function setLiteModeCheck(now) {
   // Averages the gaps between drawn frames over the first 60 frames (ignoring
   // hidden-tab pauses); if they're much slower than BG.fps, goes lite.
-  if (swirlState.lite || swirlState.liteChecked || document.visibilityState !== "visible") {
+  // (Under the loading screen, loading.js decides instead, out of sight.)
+  if (swirlState.lite || swirlState.liteChecked || swirlState.isCovered || document.visibilityState !== "visible") {
     return;
   }
   const gap = now - swirlState.lastFrameTime;
