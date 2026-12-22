@@ -17,7 +17,7 @@ Files: `index.html`, `styles.css`, `background.js`, `sun.js`, `town.js`, `office
 - `projects/nightly-pipeline.html` - the written case study of the nightly pipeline project.
 - `projects/pipeline-game.html` ("Run the night") - the same project as a six-level mini-game on the
   home page's painted panorama (it loads `../background.js` and `../styles.css`). Each level teaches one part
-  and ends with a "What I did" card: the tangle of 46 jobs, catching downloads into bronze (canvas),
+  and ends with a "What I did" card: the tangle of jobs, catching downloads into bronze (canvas),
   cleaning raw fields into silver, writing a report class, a night run with a failed download and
   the next night's gap-filling, and spotting differences between old and new tables. The code is in
   `pipeline-game.js` (settings in `GAME`, level data in `SILVER_ROWS`, `CLASS_PARTS`, `NIGHT_CHOICES`
@@ -35,8 +35,8 @@ placeholder.
 - `data-tag` - the small label above the title (e.g. Pipelines, About).
 - `data-icon` - for a place, which building it is (`company`, `university` or `about`; `town.js`
   draws them and `BG.clearings` in `background.js` says where they stand). For a thing inside, which
-  station it gets in the room (`pipeline`, `migrate`, `diagnostics`, `docs`, `pos`, `outdoors`,
-  `music`, `bar`, `contact`; anything else gets a plain desk; `office.js` draws them).
+  station it gets in the room (`pipeline`, `migrate`, `diagnostics`, `docs`, `pos`, `reports`,
+  `toolkit`, `outdoors`, `music`, `bar`, `contact`; anything else gets a plain desk; `office.js` draws them).
 - `.planet-title` - the title, also shown in the labels and the Contents list.
 - `.planet-text` - a short description (several make several paragraphs).
 - `.planet-tools` - tools or skills, shown as chips (optional).
@@ -128,7 +128,7 @@ names or data.
   thing inside (the moons after the place's item in the list) has a station, and a board by the door
   introduces the place. Trolley Hospitality's office has stations themed on the group's businesses
   (a vending machine piping its sales into a tank, an old and a new micro-market fridge, a wall of
-  screens, a shelf of binders, the restaurant counter's till), an espresso machine for the office
+  screens, a shelf of binders, the restaurant counter's till, a chart on an easel, a workbench with a toolbox), an espresso machine for the office
   coffee service and a toy trolley round the rug; the university's lecture room has a chalkboard,
   rows of desks, a globe and textbooks; the cabin has climbing and paddling gear, a guitar and a
   chess game, a cider bar, a writing desk and a fireplace. All are painted in the same style, with

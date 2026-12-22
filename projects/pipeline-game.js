@@ -4,7 +4,7 @@
 // Six short levels, each teaching one part of the project, then a "What I
 // did" card on how it really works (the facts match nightly-pipeline.html):
 //
-//   1. The tangle    - check 46 separately scheduled jobs by hand, then merge
+//   1. The tangle    - check dozens of separately scheduled jobs by hand, then merge
 //                      them into one nightly run. (The problem.)
 //   2. Bronze        - move the orb to catch report downloads from the API.
 //                      Missed ones become gaps that level 5 fills; empty ones
@@ -28,7 +28,7 @@
 
 const GAME = {
   // 1. The tangle
-  jobCount: 46,
+  jobCount: 40,               // jobs in the tangle (made up for the game)
   failedJobs: [7, 31],        // which jobs failed last night (positions)
   checksBeforeMerge: 8,       // the merge button shows after this many checks...
   mergeButtonAfter: 20,       // ...or after this many seconds
@@ -86,7 +86,7 @@ const SILVER_ROWS = [
     problem: "Every report names things its own way: ItmDesc here, Item_Name in the next one.",
     clean: 'item_description: "Chips, BBQ"',
     choices: [
-      { label: "Rename it to a consistent name", correct: true, why: "Right: one naming style across all 58 tables, so joins and reports are predictable." },
+      { label: "Rename it to a consistent name", correct: true, why: "Right: one naming style across every table, so joins and reports are predictable." },
       { label: "Leave each report's own names", why: "Then every analyst has to learn every report's spelling." },
       { label: "Number the columns instead", why: "col_7 tells nobody anything." },
     ],
@@ -127,7 +127,7 @@ const CLASS_PARTS = [
 // 5. The night: what to do when a download fails.
 const NIGHT_CHOICES = [
   { label: "Rebuild Waste & shrink from what downloaded", why: "That would publish totals missing a day of waste, and nobody would know." },
-  { label: "Stop the whole run", why: "Then 55 good reports and every other table go stale too." },
+  { label: "Stop the whole run", why: "Then every good report and every other table goes stale too." },
   { label: "Keep yesterday's Waste & shrink, build the rest, and flag it", correct: true, why: "Right: tables wait for complete inputs. Nothing wrong gets published, and the gap is fixed tomorrow." },
 ];
 
@@ -1227,12 +1227,12 @@ async function setFirstNightRun() {
   // Bronze: downloads count up until the waste report fails.
   const failAt = 60;
   const reached = await getStageFilled(runId, "bronze", 0, failAt, 0, 4, function (percent) {
-    return Math.round(56 * percent / 100) + " / 56 downloaded";
+    return Math.round(percent) + "% downloaded";
   });
   if (!reached) {
     return;
   }
-  setStageState("bronze", failAt, "is-warn", "34 / 56 · waste report: download FAILED");
+  setStageState("bronze", failAt, "is-warn", failAt + "% · waste report: download FAILED");
   await getNightDecision();
   if (runId !== nightState.runId) {
     return;
@@ -1240,21 +1240,21 @@ async function setFirstNightRun() {
   await getPause(600);
 
   if (!await getStageFilled(runId, "bronze", failAt, 100, 4, 6, function (percent) {
-    return Math.round(56 * percent / 100) - 1 + " / 56 downloaded";
+    return Math.round(percent) + "% tried";
   })) {
     return;
   }
-  setStageState("bronze", 100, "is-warn", "55 loaded · 1 failed (waste)");
+  setStageState("bronze", 100, "is-warn", "all loaded but one (waste)");
 
   if (!await getStageFilled(runId, "silver", 0, 100, 6, 9, null)) {
     return;
   }
-  setStageState("silver", 100, "is-warn", "57 rebuilt · waste kept yesterday's data");
+  setStageState("silver", 100, "is-warn", "rebuilt · waste kept yesterday's data");
 
   if (!await getStageFilled(runId, "gold", 0, 100, 9, 12, null)) {
     return;
   }
-  setStageState("gold", 100, "is-warn", "14 rebuilt · Waste & shrink kept yesterday's, flagged");
+  setStageState("gold", 100, "is-warn", "rebuilt · Waste & shrink kept yesterday's, flagged");
 
   if (!await getStageFilled(runId, "diagnostics", 0, 100, 12, 13, null)) {
     return;
@@ -1262,13 +1262,13 @@ async function setFirstNightRun() {
   setStageState("diagnostics", 100, "is-failed", "run log written");
 
   const lines = [
-    { text: "Reports: 55 of 56 downloaded and saved to bronze", kind: "is-ok" },
+    { text: "Reports: all but one downloaded and saved to bronze", kind: "is-ok" },
     { text: "waste: download failed; its silver and gold tables kept yesterday's data", kind: "is-warn" },
   ];
   if (gameState.emptyWarnings > 0) {
     lines.push({ text: gameState.emptyWarnings + " empty download(s) flagged (the ones you caught)", kind: "is-warn" });
   }
-  lines.push({ text: "Row counts and freshness logged for all 73 tables", kind: "is-ok" });
+  lines.push({ text: "Row counts and freshness logged for every table", kind: "is-ok" });
   lines.push({ text: "Run marked FAILED, so nobody can miss it in the morning", kind: "is-failed" });
   for (const line of lines) {
     await getPause(getStagePause() * 2);
@@ -1294,7 +1294,7 @@ async function setSecondNightRun() {
   }
 
   if (!await getStageFilled(runId, "gaps", 0, 100, 0, 1, function () {
-    return "looking back to January 2024...";
+    return "looking back for missing days...";
   })) {
     return;
   }
@@ -1305,21 +1305,21 @@ async function setSecondNightRun() {
   setStageState("gaps", 100, "is-ok", gapText);
 
   if (!await getStageFilled(runId, "bronze", 0, 100, 1, 6, function (percent) {
-    return Math.round(56 * percent / 100) + " / 56 downloaded + " + fetched + " missing day(s)";
+    return Math.round(percent) + "% downloaded + " + fetched + " missing day(s)";
   })) {
     return;
   }
-  setStageState("bronze", 100, "is-ok", "56 / 56 loaded · " + fetched + " missing day(s) filled");
+  setStageState("bronze", 100, "is-ok", "all loaded · " + fetched + " missing day(s) filled");
 
   if (!await getStageFilled(runId, "silver", 0, 100, 6, 9, null)) {
     return;
   }
-  setStageState("silver", 100, "is-ok", "58 / 58 rebuilt");
+  setStageState("silver", 100, "is-ok", "all rebuilt");
 
   if (!await getStageFilled(runId, "gold", 0, 100, 9, 12, null)) {
     return;
   }
-  setStageState("gold", 100, "is-ok", "15 / 15 rebuilt · Waste & shrink caught up");
+  setStageState("gold", 100, "is-ok", "all rebuilt · Waste & shrink caught up");
 
   if (!await getStageFilled(runId, "diagnostics", 0, 100, 12, 13, null)) {
     return;
@@ -1328,9 +1328,9 @@ async function setSecondNightRun() {
 
   const lines = [
     { text: "Gap check: " + fetched + " missing day(s) fetched and rebuilt", kind: "is-ok" },
-    { text: "Reports: 56 of 56 downloaded and saved to bronze", kind: "is-ok" },
-    { text: "All 73 tables rebuilt; row counts and freshness logged", kind: "is-ok" },
-    { text: "Run SUCCEEDED in 13 minutes", kind: "is-ok" },
+    { text: "Reports: all downloaded and saved to bronze", kind: "is-ok" },
+    { text: "Every table rebuilt; row counts and freshness logged", kind: "is-ok" },
+    { text: "Run SUCCEEDED in minutes", kind: "is-ok" },
   ];
   for (const line of lines) {
     await getPause(getStagePause() * 2);

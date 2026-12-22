@@ -118,6 +118,8 @@
       color: var(--ink);
       font: 500 0.8rem "JetBrains Mono", monospace;
     }
+    .text-link { color: var(--sky-light); }
+    .text-link:hover { color: var(--sun-glow); }
     .note { color: var(--tan); font-size: 0.9rem; opacity: 0.8; }
     .play-link {
       display: inline-block;
@@ -139,13 +141,13 @@
     <a class="back" href="../index.html">&larr; back to the projects</a>
     <p class="tag">Pipelines &middot; Data engineering</p>
     <h1>A point-of-sale pipeline, ready before go-live</h1>
-    <p class="lead">The company's restaurants are moving to a new point-of-sale system. Rather than port the old system's pipeline, I built one for the new system ahead of the switch, reusing the framework from my nightly pipeline rebuild, so the data and reports are ready the day sales move over.</p>
+    <p class="lead">The company's restaurants have moved to a new point-of-sale system. Rather than port the old system's pipeline, I built one for the new system ahead of the switch, reusing the framework from my nightly pipeline rebuild, so the data and reports were ready when sales moved over.</p>
 
     <div class="stats">
-      <div class="stat"><strong>14</strong><span>API endpoints, across two separately authorised APIs</span></div>
-      <div class="stat"><strong>~30</strong><span>cleaned and business tables, built by the same framework</span></div>
+      <div class="stat"><strong>Two APIs</strong><span>each signed in to separately, feeding one pipeline</span></div>
+      <div class="stat"><strong>Reused</strong><span>the same framework builds every cleaned and business table</span></div>
       <div class="stat"><strong>7 days</strong><span>re-pulled each night to catch late edits</span></div>
-      <div class="stat"><strong>Day one</strong><span>report ready before any real sales arrive</span></div>
+      <div class="stat"><strong>Day one</strong><span>report ready before any real sales arrived</span></div>
     </div>
 
     <h2>The problem</h2>
@@ -161,20 +163,35 @@
     <h2>Details that matter</h2>
     <ul>
       <li><strong>Late edits.</strong> Orders are fetched by business day and the last seven days are pulled again each night, catching tips adjusted and items voided after the fact.</li>
-      <li><strong>Built before the data existed.</strong> The restaurants are still in test mode, so tables built on sales simply warn "no data yet" and succeed, instead of failing every night until cutover.</li>
+      <li><strong>Built before the data existed.</strong> While the restaurants were still in test mode, tables built on sales simply warned "no data yet" and succeeded, instead of failing every night until cutover.</li>
       <li><strong>Menu coverage.</strong> Every item and modifier set up in the system is compared with the published menus, and the report flags items that aren't on any menu.</li>
       <li><strong>Same safety net.</strong> The run logging, gap filling and test-copy workflow from the nightly pipeline come with the framework for free.</li>
     </ul>
 
+    <h2 id="one-view">After the switch: one view across both systems</h2>
+    <p>A new system starts with no history, and the old one stops having a present. To keep comparisons working, I built a layer that joins the two into one continuous record.</p>
+    <ul>
+      <li><strong>One shared shape.</strong> Each system's data is first reshaped to the same columns, types and definitions, with its own quirks handled at the source. Joining them is then simple.</li>
+      <li><strong>Matched names.</strong> Locations, menu items and categories that the two systems name differently are mapped to one list.</li>
+      <li><strong>One owner per day.</strong> A single rule decides which system counts for each restaurant on each day, so nothing is missed or counted twice around the switch.</li>
+      <li><strong>A star schema on top.</strong> Reports read one set of facts and dimensions, and never need to know which system a row came from.</li>
+    </ul>
+    <p>The Power BI app built on it is meant to save managers from hunting through charts:</p>
+    <ul>
+      <li><strong>Fair comparisons.</strong> Periods are compared like with like, allowing for holidays that move and for locations that were closed.</li>
+      <li><strong>Good news and bad.</strong> It points out unusual changes in both directions, so a rise is never mistaken for a problem.</li>
+      <li><strong>Reasons in words.</strong> Each flag says in a plain sentence what changed and what it is being compared with.</li>
+    </ul>
+
     <h2>Where it's going</h2>
-    <p>This was the first pipeline to reuse the framework, and it showed the shared code drifting between copies. My plan to package that framework as a versioned library, installed by each pipeline at a pinned version, has been approved, so the next migrations start from one tested source.</p>
+    <p>This was the first pipeline to reuse the framework, and it showed the shared code drifting between copies. That framework is now being <a class="text-link" href="nightly-pipeline.html#shared-toolkit">packaged as a versioned library</a>, so the next migrations can start from one tested source.</p>
 
     <h2>Tools</h2>
     <ul class="tools">
-      <li>Python</li><li>REST APIs</li><li>DuckDB SQL</li><li>Polars</li><li>Delta Lake</li><li>Microsoft Fabric</li><li>Power BI</li><li>Object-oriented design</li>
+      <li>Python</li><li>REST APIs</li><li>DuckDB SQL</li><li>Polars</li><li>Delta Lake</li><li>Microsoft Fabric</li><li>Power BI</li><li>DAX</li><li>Star schema</li><li>Object-oriented design</li>
     </ul>
 
-    <p class="note">Company and system names are left out.</p>
+    <p class="note">System names are left out.</p>
   </main>
 </body>
 </html>

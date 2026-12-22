@@ -75,8 +75,8 @@
                                listed before it; items without it are places
              data-icon         for a place, its building: company, university or
                                about; for a thing inside, its station: pipeline,
-                               migrate, diagnostics, docs, pos, outdoors, music,
-                               bar or contact
+                               migrate, diagnostics, docs, pos, reports, toolkit,
+                               outdoors, music, bar or contact
              .planet-title     the title (also the hover label)
              .planet-text      a short description (several make several paragraphs)
              .planet-tools     tools / skills shown as chips (optional)
@@ -91,19 +91,19 @@
         </li>
         <li data-tag="Pipelines" data-icon="pipeline" data-kind="moon">
           <a class="planet-title" href="projects/nightly-pipeline.html">One nightly pipeline for a company's sales data</a>
-          <p class="planet-text">A vending and food-service company's reporting ran on 46 separately scheduled pipelines, dataflows and notebooks that had grown one report at a time. I rebuilt it as a single object-oriented Python pipeline in Microsoft Fabric: each night it downloads 56 API reports, keeps the raw copies, and builds 58 cleaned and 15 business tables, checking and logging itself as it goes. It runs in about 13 minutes instead of roughly 6 hours of daily run time, fills in missed days on its own, and keeps every business rule in one documented place.</p>
+          <p class="planet-text">A vending and food-service company's reporting ran on dozens of separately scheduled pipelines, dataflows and notebooks that had grown one report at a time. I rebuilt it as a single object-oriented Python pipeline in Microsoft Fabric: each night it downloads reports from an API, keeps the raw copies, and builds cleaned and business tables, checking and logging itself as it goes. It runs in minutes instead of hours, fills in missed days on its own, and keeps every business rule in one documented place.</p>
           <ul class="planet-tools"><li>Python</li><li>Polars</li><li>DuckDB</li><li>Delta Lake</li><li>Microsoft Fabric</li><li>Power BI</li></ul>
           <div class="planet-links"><a href="projects/pipeline-game.html">Play it as a game</a><a href="projects/nightly-pipeline.html">Read the full story</a></div>
         </li>
         <li data-tag="Pipelines" data-icon="migrate" data-kind="moon">
           <a class="planet-title" href="projects/nightly-pipeline.html#moving-over">Migrating a live workspace without breaking reports</a>
-          <p class="planet-text">Moving a company's live reporting onto a new design without breaking anyone's reports. I rebuilt the work in a separate test copy, kept the business rules the original had established, and compared the new tables with the old ones value by value while both ran side by side. The approach is now a repeatable pattern: the company's new point-of-sale data was the first to reuse it, and my plan to package the shared framework as a versioned library, so every pipeline stays in step, has been approved.</p>
+          <p class="planet-text">Moving a company's live reporting onto a new design without breaking anyone's reports. I rebuilt the work in a separate test copy, kept the business rules the original had established, and compared the new tables with the old ones value by value while both ran side by side. The approach is now a repeatable pattern: the company's new point-of-sale data was the first to reuse it, and more of its data sources are following.</p>
           <ul class="planet-tools"><li>Python</li><li>DuckDB</li><li>SQL</li><li>Medallion architecture</li><li>Microsoft Fabric</li></ul>
           <div class="planet-links"><a href="projects/nightly-pipeline.html#moving-over">Read how it moved</a></div>
         </li>
         <li data-tag="Analytics" data-icon="diagnostics" data-kind="moon">
           <a class="planet-title" href="projects/nightly-pipeline.html#looks-after-itself">A pipeline that checks itself and its data</a>
-          <p class="planet-text">Checking whether a night's data had loaded used to mean looking through 46 run histories. I built diagnostics into the pipeline: every run logs each report and table (rows loaded, freshness, and warnings such as a sudden drop in rows) and fails as a whole if anything is missing. I then added a data-quality stage that flags suspicious rows instead of deleting them, such as dates decades in the future, duplicates and products with no name, and traces each one back to the raw record it came from. Both feed Power BI reports, including a run-history page that exposed a download routinely brushing against its time limit.</p>
+          <p class="planet-text">Checking whether a night's data had loaded used to mean looking through dozens of run histories. I built diagnostics into the pipeline: every run logs each report and table (rows loaded, freshness, and warnings such as a sudden drop in rows) and fails as a whole if anything is missing. I then added a data-quality stage that flags suspicious rows instead of deleting them, such as dates decades in the future, duplicates and products with no name, and traces each one back to the raw record it came from. Both feed Power BI reports, including a run-history page that exposed a download routinely brushing against its time limit. The same idea now covers several workspaces at once: one report shows how last night went across all of them, and a warning goes out when something didn't run.</p>
           <ul class="planet-tools"><li>Python</li><li>Polars</li><li>DuckDB</li><li>Delta Lake</li><li>Power BI</li><li>Data quality</li></ul>
           <div class="planet-links"><a href="projects/nightly-pipeline.html#looks-after-itself">See how it checks itself</a></div>
         </li>
@@ -115,9 +115,23 @@
         </li>
         <li data-tag="Pipelines" data-icon="pos" data-kind="moon">
           <a class="planet-title" href="projects/pos-pipeline.html">A point-of-sale pipeline, ready before go-live</a>
-          <p class="planet-text">When the company's restaurants began moving to a new point-of-sale system, I built its data pipeline ahead of the switch by reusing the framework from the nightly pipeline. It signs in with two separate API credentials, merges per-restaurant requests into one raw file a day, keeps to the vendor's rate limits and paging, and re-pulls the last week to catch late edits like adjusted tips and voids. Its business tables keep the old system's column names so existing reports can be repointed, and a Power BI sales and menu-setup report, which flags items that aren't on any menu, is ready for cutover.</p>
+          <p class="planet-text">When the company's restaurants moved to a new point-of-sale system, I built its data pipeline ahead of the switch by reusing the framework from the nightly pipeline. It signs in with two separate API credentials, merges per-restaurant requests into one raw file a day, keeps to the vendor's rate limits and paging, and re-pulls the last week to catch late edits like adjusted tips and voids. It was in place before the restaurants switched over, along with a Power BI report that flags items that aren't on any menu, and it has run nightly since.</p>
           <ul class="planet-tools"><li>Python</li><li>REST APIs</li><li>DuckDB</li><li>Delta Lake</li><li>Microsoft Fabric</li><li>Power BI</li></ul>
           <div class="planet-links"><a href="projects/pos-pipeline.html">Read the full story</a></div>
+        </li>
+        <li data-tag="Analytics" data-icon="reports" data-kind="moon">
+          <a class="planet-title" href="projects/pos-pipeline.html#one-view">One view across an old system and a new one</a>
+          <p class="planet-text">Changing systems usually breaks your history in two. I designed a star schema that joins the restaurants' old and new point-of-sale data into one continuous record, matching up locations, menu items and categories that each system names differently, with one rule for which system counts on which day.</p>
+          <p class="planet-text">On top of it I built a Power BI app for managers that does some of the reading for them: it compares like with like (allowing for moving holidays and closures), points out what looks unusual in either direction, and explains why in plain sentences instead of leaving people to hunt through charts.</p>
+          <ul class="planet-tools"><li>Data modelling</li><li>Star schema</li><li>DuckDB</li><li>DAX</li><li>Power BI</li><li>Microsoft Fabric</li></ul>
+          <div class="planet-links"><a href="projects/pos-pipeline.html#one-view">Read how it works</a></div>
+        </li>
+        <li data-tag="Platform" data-icon="toolkit" data-kind="moon">
+          <a class="planet-title" href="projects/nightly-pipeline.html#shared-toolkit">A shared toolkit for every pipeline and report</a>
+          <p class="planet-text">Once several pipelines followed the same pattern, the next job was to stop copying it. I'm packaging the shared framework as a tested, versioned Python library, and I built a report kit that writes Power BI reports from Python scripts, so they share one look, can be reviewed like any other code, and each app's report ends with a page for sending in suggestions.</p>
+          <p class="planet-text">I also tied the separate nightly jobs into one chain that runs them in the right order and checks the results at the end.</p>
+          <ul class="planet-tools"><li>Python</li><li>Packaging</li><li>pytest</li><li>Git</li><li>Power BI</li><li>Microsoft Fabric</li></ul>
+          <div class="planet-links"><a href="projects/nightly-pipeline.html#shared-toolkit">Read about the toolkit</a></div>
         </li>
         <li data-tag="Education" data-icon="university">
           <a class="planet-title" href="#">James Madison University</a>

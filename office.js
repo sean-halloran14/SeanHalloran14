@@ -12,7 +12,9 @@
 //                into a tank for the pipeline, an old and a new
 //                micro-market fridge for the migration, a wall of screens
 //                for diagnostics, a shelf of binders for the docs, the
-//                restaurant counter's till for point of sale), an espresso
+//                restaurant counter's till for point of sale, a chart on
+//                an easel for the reports, a workbench with a toolbox for
+//                the shared toolkit), an espresso
 //                machine for the office coffee service, a toy trolley
 //                running round the rug
 //   university - a lecture room in purple and gold: a chalkboard for the
@@ -100,7 +102,9 @@ const OFFICE = {
         migrate: "A tired old micro-market fridge and a bright new one. The stock rides across without a single empty shelf.",
         diagnostics: "A wall of screens keeping an eye on every machine, market and run, every night.",
         docs: "A shelf of binders: guides, references and diagrams, so anyone can find their way.",
-        pos: "The restaurant's counter, with the new till all set for the switch.",
+        pos: "The restaurant's counter. The new till is in, and its data was ready before it was.",
+        reports: "A chart on an easel. The old system's line and the new one's join up in the middle.",
+        toolkit: "A workbench with a well-organised toolbox. Build it once, use it everywhere.",
       },
       looks: {},
     },
@@ -1458,6 +1462,48 @@ function setOfficeStation(thing, seconds) {
     setOfficeBox(x + 0.32, plateY - 0.2, 0.36, 0.12, getOfficeColour("GOLD"), 0.06);
     setOfficeBox(x + 0.3, plateY - 0.1, 0.4, 0.06, getOfficeColour("PINE_LIGHT"), 0.02);
     setOfficeBox(x + 0.32, plateY - 0.05, 0.36, 0.07, getOfficeColour("ROCK_DARK"), 0.03);
+  } else if (look === "reports") {
+    // A chart on an easel: an old line and a new one meeting in the middle.
+    setOfficeShadow(x + 0.1, y + 0.5, w - 0.2, 0.4);
+    for (const lean of [-1, 1]) {
+      context.beginPath();
+      context.moveTo(x + w / 2 + lean * 0.15, y - 0.5);
+      context.lineTo(x + w / 2 + lean * 0.38, y + 0.85);
+      context.lineWidth = 0.09;
+      context.strokeStyle = getOfficeColour("ROCK_DARK");
+      context.stroke();
+    }
+    setOfficeCel(x + 0.02, y - 0.5, w - 0.04, 0.95, getOfficeRgb("SNOW"), { round: 0.05, shadeShare: 0.1 });
+    const halves = [
+      { colour: "VIOLET", points: [[0.14, 0.2], [0.26, 0.05], [0.38, 0.12], [0.5, -0.05]] },
+      { colour: "ORANGE", points: [[0.5, -0.05], [0.62, 0.02], [0.74, -0.18], [0.86, -0.28]] },
+    ];
+    for (const half of halves) {
+      context.beginPath();
+      for (const point of half.points) {
+        context.lineTo(x + point[0] * w, y + point[1]);
+      }
+      context.lineWidth = 0.07;
+      context.strokeStyle = getOfficeColour(half.colour);
+      context.stroke();
+    }
+    context.beginPath();
+    context.arc(x + w / 2, y - 0.05, still ? 0.07 : 0.07 + Math.sin(seconds * 3) * 0.015, 0, Math.PI * 2);
+    setOfficeShape(getOfficeColour("GOLD"));
+  } else if (look === "toolkit") {
+    // A workbench with a toolbox, a spanner and a screwdriver standing in it.
+    setOfficeShadow(x + 0.02, y + 0.25, w - 0.04, 0.65);
+    setOfficeCel(x + 0.02, y + 0.25, w - 0.04, 0.65, getMixedRgb(getOfficeRgb("ORANGE"), getOfficeRgb("ROCK_DARK"), 0.5), { round: 0.06 });
+    setOfficeBox(x + 0.27, y - 0.38, 0.09, 0.5, getOfficeColour("ROCK"), 0.03);
+    context.beginPath();
+    context.arc(x + 0.315, y - 0.4, 0.11, Math.PI * 1.75, Math.PI * 1.25);
+    context.lineWidth = 0.08;
+    context.strokeStyle = getOfficeColour("ROCK");
+    context.stroke();
+    setOfficeBox(x + 0.65, y - 0.42, 0.13, 0.28, getOfficeColour("GOLD"), 0.05);
+    setOfficeBox(x + 0.69, y - 0.15, 0.05, 0.25, getOfficeColour("ROCK"), 0.02);
+    setOfficeCel(x + 0.14, y + 0.05, w - 0.28, 0.5, getOfficeRgb("MAGENTA"), { round: 0.05 });
+    setOfficeBox(x + w / 2 - 0.08, y + 0.2, 0.16, 0.12, getOfficeColour("GOLD"), 0.03);
   } else {
     // Anything else: a desk with a laptop.
     setOfficeShadow(x + 0.05, y + 0.2, w - 0.1, h - 0.3);
@@ -1472,7 +1518,9 @@ function setOfficeMarker(thing, seconds) {
     return;
   }
   const context = officeContext;
-  const top = thing.kind === "station" && thing.y <= 2 ? thing.y - 1.12 : thing.y - 0.45;
+  // Tall things (on the back wall, the easel, the toolbox) have it higher up.
+  const tall = thing.kind === "station" && (thing.y <= 2 || thing.icon === "reports" || thing.icon === "toolkit");
+  const top = tall ? thing.y - (thing.y <= 2 ? 1.12 : 0.85) : thing.y - 0.45;
   const bob = officeMotion.matches ? 0 : Math.sin(seconds * 4 + thing.x) * 0.06;
   const cx = thing.x + thing.w / 2;
   const cy = top + bob;

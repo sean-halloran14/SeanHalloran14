@@ -35,7 +35,7 @@
     <header class="game-intro">
       <p class="game-tag">Pipelines &middot; Play the project</p>
       <h1>Run the night</h1>
-      <p class="game-lead">A company's sales reporting used to run on 46 separate jobs. I rebuilt it as one Python pipeline that runs every night, checks itself and fixes its own gaps. Play through one night of it.</p>
+      <p class="game-lead">A company's sales reporting used to run on dozens of separate jobs. I rebuilt it as one Python pipeline that runs every night, checks itself and fixes its own gaps. Play through one night of it.</p>
     </header>
 
     <ol class="route" aria-label="Levels">
@@ -81,8 +81,8 @@
       </div>
       <div class="card lesson" hidden>
         <p class="lesson-tag">What I did</p>
-        <h3 tabindex="-1">46 schedules became one</h3>
-        <p>The original workspace grew one report at a time: each new report got its own chain (a pipeline to download it, often a dataflow to clean it, a notebook to reshape it, and a separate "historical" copy). Altogether that was 77 pipelines, about 30 dataflows and 43 notebooks on 46 schedules, using about 6 hours of run time a day on capacity shared with every other team.</p>
+        <h3 tabindex="-1">Dozens of schedules became one</h3>
+        <p>The original workspace grew one report at a time: each new report got its own chain (a pipeline to download it, often a dataflow to clean it, a notebook to reshape it, and a separate "historical" copy). Altogether that was dozens of schedules, using hours of run time a day on capacity shared with every other team.</p>
         <p>I replaced all of it with a single object-oriented Python pipeline in Microsoft Fabric that runs once a night and logs everything to one place.</p>
         <button class="btn btn-go" type="button" data-next>Next: Bronze</button>
       </div>
@@ -104,7 +104,7 @@
         <p class="lesson-tag">What I did</p>
         <h3 tabindex="-1">Keep the raw copy first</h3>
         <p class="bronze-result lesson-result"></p>
-        <p>Each night the pipeline fetches 56 reports from the vendor's REST API and saves each response untouched as JSON. That's the <b>bronze</b> layer. Because the raw copy is kept, any table can be rebuilt without asking the vendor again. Every dated report back to January 2024 was backfilled the same way.</p>
+        <p>Each night the pipeline fetches every report from the vendor's REST API and saves each response untouched as JSON. That's the <b>bronze</b> layer. Because the raw copy is kept, any table can be rebuilt without asking the vendor again. Years of past reports were backfilled the same way.</p>
         <p>Downloads that are missed don't need fixing by hand: the next night looks for missing days and fetches them (you'll see this in level 5). Empty downloads are flagged as warnings in the run log.</p>
         <button class="btn btn-go" type="button" data-next>Next: Silver</button>
       </div>
@@ -128,8 +128,8 @@
       </div>
       <div class="card lesson" hidden>
         <p class="lesson-tag">What I did</p>
-        <h3 tabindex="-1">58 tidy, typed tables</h3>
-        <p>The <b>silver</b> layer turns each raw report into a typed Delta table, 58 of them, with consistent names, real dates and exact decimal money, plus lineage columns saying which file and day each row came from. The cleaning is written in Polars and DuckDB SQL and saved with delta-rs.</p>
+        <h3 tabindex="-1">Tidy, typed tables</h3>
+        <p>The <b>silver</b> layer turns each raw report into a typed Delta table, with consistent names, real dates and exact decimal money, plus lineage columns saying which file and day each row came from. The cleaning is written in Polars and DuckDB SQL and saved with delta-rs.</p>
         <button class="btn btn-go" type="button" data-next>Next: Classes</button>
       </div>
       <button class="skip-level" type="button">Skip this level</button>
@@ -203,17 +203,17 @@ NIGHTLY_REPORTS.append(CoffeeDeliveries())</code></pre>
               <span class="stage-detail">waiting</span>
             </li>
             <li class="night-stage" data-stage="bronze">
-              <span class="stage-name">Bronze &middot; 56 reports</span>
+              <span class="stage-name">Bronze &middot; reports</span>
               <span class="stage-bar"><span class="stage-fill"></span></span>
               <span class="stage-detail">waiting</span>
             </li>
             <li class="night-stage" data-stage="silver">
-              <span class="stage-name">Silver &middot; 58 tables</span>
+              <span class="stage-name">Silver &middot; clean tables</span>
               <span class="stage-bar"><span class="stage-fill"></span></span>
               <span class="stage-detail">waiting</span>
             </li>
             <li class="night-stage" data-stage="gold">
-              <span class="stage-name">Gold &middot; 15 tables</span>
+              <span class="stage-name">Gold &middot; business tables</span>
               <span class="stage-bar"><span class="stage-fill"></span></span>
               <span class="stage-detail">waiting</span>
             </li>
@@ -241,9 +241,9 @@ NIGHTLY_REPORTS.append(CoffeeDeliveries())</code></pre>
         <ul class="lesson-list">
           <li><b>Waits for complete inputs.</b> If a download fails, the tables that depend on it keep yesterday's data instead of being rebuilt from partial inputs.</li>
           <li><b>Reports on itself.</b> Every run logs each report and table: what loaded, row counts, freshness, and warnings such as a sudden drop in rows. If anything fails, the whole run is marked failed so it can't be missed, and a Power BI diagnostics report shows it all.</li>
-          <li><b>Fills its own gaps.</b> Each night it looks back to January 2024 for any missing day or month and fetches up to 14 of them, so a missed night is fixed by the next run.</li>
+          <li><b>Fills its own gaps.</b> Each night it looks back for any missing day or month and fetches it, so a missed night is fixed by the next run.</li>
         </ul>
-        <p class="lesson-note">The failure in this level is made up so you can see what would happen. In real life every nightly run has succeeded since go-live, finishing in about 13 minutes.</p>
+        <p class="lesson-note">The failure in this level is made up so you can see what would happen. In real life every nightly run has succeeded since go-live, finishing in minutes.</p>
         <button class="btn btn-go" type="button" data-next>Next: Switch over</button>
       </div>
       <button class="skip-level" type="button">Skip this level</button>
@@ -292,10 +292,10 @@ NIGHTLY_REPORTS.append(CoffeeDeliveries())</code></pre>
         <h2 id="finale-title" tabindex="-1">You ran the night</h2>
         <p>That's the whole project: download it raw, clean it, combine it, check it, and fix the gaps without anyone being paged.</p>
         <div class="stats">
-          <div class="stat"><strong>46 &rarr; 1</strong><span>scheduled jobs replaced by one nightly run</span></div>
-          <div class="stat"><strong>~6 h &rarr; 13 min</strong><span>daily run time on the shared capacity</span></div>
-          <div class="stat"><strong>150 &rarr; 7</strong><span>pipelines, dataflows and notebooks down to 7 core notebooks</span></div>
-          <div class="stat"><strong>5 &rarr; 1</strong><span>lakehouses and warehouses down to one lakehouse</span></div>
+          <div class="stat"><strong>Dozens &rarr; 1</strong><span>scheduled jobs replaced by one nightly run</span></div>
+          <div class="stat"><strong>Hours &rarr; minutes</strong><span>daily run time on the shared capacity</span></div>
+          <div class="stat"><strong>One codebase</strong><span>instead of a sprawl of pipelines, dataflows and notebooks</span></div>
+          <div class="stat"><strong>One home</strong><span>for the data, instead of several lakehouses and warehouses</span></div>
         </div>
         <ul class="tools">
           <li>Python</li><li>Polars</li><li>DuckDB SQL</li><li>Delta Lake (delta-rs)</li><li>Microsoft Fabric</li><li>Power BI</li><li>REST APIs</li><li>Object-oriented design</li><li>Medallion architecture</li>
@@ -305,7 +305,7 @@ NIGHTLY_REPORTS.append(CoffeeDeliveries())</code></pre>
           <a class="btn btn-quiet" href="../index.html">Back to the projects</a>
           <button class="btn btn-quiet game-replay" type="button">Play again</button>
         </div>
-        <p class="lesson-note">Company and system names are left out; figures are from the project's own documentation.</p>
+        <p class="lesson-note">System names and exact figures are left out.</p>
       </div>
     </section>
   </main>

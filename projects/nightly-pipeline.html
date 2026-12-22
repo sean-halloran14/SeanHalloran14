@@ -143,17 +143,17 @@
     <a class="play-link" href="pipeline-game.html">Rather play it? Run the night &rarr;</a>
 
     <div class="stats">
-      <div class="stat"><strong>46 &rarr; 1</strong><span>scheduled jobs replaced by one nightly run</span></div>
-      <div class="stat"><strong>~6 h &rarr; 13 min</strong><span>daily run time on the shared capacity</span></div>
-      <div class="stat"><strong>150 &rarr; 7</strong><span>pipelines, dataflows and notebooks down to 7 core notebooks</span></div>
-      <div class="stat"><strong>5 &rarr; 1</strong><span>lakehouses and warehouses down to one lakehouse</span></div>
+      <div class="stat"><strong>Dozens &rarr; 1</strong><span>scheduled jobs replaced by one nightly run</span></div>
+      <div class="stat"><strong>Hours &rarr; minutes</strong><span>daily run time on the shared capacity</span></div>
+      <div class="stat"><strong>One codebase</strong><span>instead of a sprawl of pipelines, dataflows and notebooks</span></div>
+      <div class="stat"><strong>One home</strong><span>for the data, instead of several lakehouses and warehouses</span></div>
     </div>
 
     <h2>The problem</h2>
-    <p>The original workspace grew the natural way: each new report got its own small chain, a pipeline to download it, often a dataflow to clean it, a notebook to reshape it, and a separate "historical" copy to reload past months. Each piece solved a real need, but together they added up to 77 pipelines, about 30 dataflows and 43 notebooks.</p>
+    <p>The original workspace grew the natural way: each new report got its own small chain, a pipeline to download it, often a dataflow to clean it, a notebook to reshape it, and a separate "historical" copy to reload past months. Each piece solved a real need, but together they added up to a sprawl of pipelines, dataflows and notebooks.</p>
     <ul>
-      <li><strong>Hard to check.</strong> Confirming that a night had loaded meant looking across 46 separate run histories.</li>
-      <li><strong>Expensive.</strong> Over two weeks the workspace ran 1,149 jobs, roughly 6 hours of run time a day on a capacity shared with every other team.</li>
+      <li><strong>Hard to check.</strong> Confirming that a night had loaded meant looking across dozens of separate run histories.</li>
+      <li><strong>Expensive.</strong> The jobs added up to hours of run time a day on a capacity shared with every other team.</li>
       <li><strong>Rules spread out.</strong> Logic such as which invoices count as a sale or how waste is valued lived across pipeline settings, dataflow steps and notebooks.</li>
       <li><strong>Manual recovery.</strong> A longer outage had to be repaired by hand, and changes were tested next to the live jobs.</li>
     </ul>
@@ -161,9 +161,9 @@
     <h2>What I built</h2>
     <p>One job works through every table in order each night, in three layers (a medallion architecture):</p>
     <div class="layers">
-      <div class="layer"><b>Bronze: download.</b> Fetches 56 reports from the vendor's REST API and saves each response untouched as JSON, so any table can be rebuilt without asking the vendor again.</div>
-      <div class="layer"><b>Silver: clean.</b> Turns each report into a typed, tidy Delta table (58 of them) with consistent names, dates and exact decimal money, plus lineage columns saying which file and day each row came from.</div>
-      <div class="layer"><b>Gold: combine.</b> Builds 15 business tables, such as daily vending, market and office-coffee sales, waste, shrink and commission in one table, with every rule written once and documented.</div>
+      <div class="layer"><b>Bronze: download.</b> Fetches each report from the vendor's REST API and saves each response untouched as JSON, so any table can be rebuilt without asking the vendor again.</div>
+      <div class="layer"><b>Silver: clean.</b> Turns each report into a typed, tidy Delta table with consistent names, dates and exact decimal money, plus lineage columns saying which file and day each row came from.</div>
+      <div class="layer"><b>Gold: combine.</b> Builds the business tables, such as daily vending, market and office-coffee sales, waste, shrink and commission in one table, with every rule written once and documented.</div>
     </div>
     <p>The design is object-oriented: a workspace class, a class per API report and a class per table, each inheriting downloading, cleaning, history, checks and logging. Adding a new report means writing one short class and adding it to the nightly list.</p>
 
@@ -173,14 +173,14 @@
       <li><strong>Same rules, new home.</strong> The business rules the original had established were kept, then gathered into one documented place instead of being spread across tools.</li>
       <li><strong>Built in a test copy.</strong> Everything was developed against separate dev tables and files, so production was never touched by unfinished work.</li>
       <li><strong>Checked value by value.</strong> Comparison notebooks matched the new tables against the original workspace, table by table and value by value, before any report switched over.</li>
-      <li><strong>History rebuilt from source.</strong> Every dated report back to January 2024 was backfilled from the vendor and saved untouched, so any table can be rebuilt at any time.</li>
+      <li><strong>History rebuilt from source.</strong> Past reports going back years were backfilled from the vendor and saved untouched, so any table can be rebuilt at any time.</li>
       <li><strong>A pattern to repeat.</strong> The design is written up so the company's other data sources can move the same way; the CRM data is already being rebuilt along these lines.</li>
     </ul>
 
     <h2 id="looks-after-itself">How it looks after itself</h2>
     <ul>
       <li><strong>Reports on itself.</strong> Every run logs each report and table: what loaded, row counts, freshness, and warnings such as a sudden drop in rows. A Power BI diagnostics report shows it, and if anything fails the whole run is marked failed so it can't be missed.</li>
-      <li><strong>Fills its own gaps.</strong> Each night it looks for any missing day or month back to January 2024 and fetches up to 14 of them, so a missed night is fixed by the next run.</li>
+      <li><strong>Fills its own gaps.</strong> Each night it looks for any missing day or month and fetches it, so a missed night is fixed by the next run.</li>
       <li><strong>Waits for complete inputs.</strong> If a download fails, the tables that depend on it keep yesterday's data instead of being rebuilt from partial inputs.</li>
       <li><strong>Test copy first.</strong> Every change runs first against separate dev tables, is compared value by value with the original workspace and production, and only then is promoted.</li>
       <li><strong>Works with the people who own the data.</strong> A supplier order calendar the operations team keeps in Excel is read every night and checked against the source system; mismatches land in a report for them to fix.</li>
@@ -192,15 +192,15 @@
       <li><strong>Flag, never delete.</strong> Suspicious rows are copied into a quarantine table with the rule they broke; the original data is left alone, so nothing disappears from a report without a person deciding it should.</li>
       <li><strong>Rules for every table.</strong> General checks run everywhere (dates decades ahead, placeholder dates, impossible numbers, exact duplicates), and each table adds its own, kept in one place apart from the pipeline code.</li>
       <li><strong>Traced to the source.</strong> Each flagged row is followed back through the tables it was built from to the raw record the vendor sent, so the fix can happen where the problem started.</li>
-      <li><strong>It found real issues.</strong> The first runs surfaced delivery dates in 2053 and about 8,700 machine lanes stocked by product group rather than product, which had no product name.</li>
+      <li><strong>It found real issues.</strong> The first runs surfaced delivery dates decades in the future and records with no product name.</li>
       <li><strong>Built to be read.</strong> A Power BI quarantine report shows what was flagged, where it came from, and drills into the rows; a run-history page on the diagnostics report showed one download routinely brushing its time limit, which led to a fix.</li>
     </ul>
 
     <h2>Results</h2>
     <ul>
-      <li>Every nightly run has succeeded since go-live, finishing in about 13 minutes.</li>
+      <li>Every nightly run has succeeded since go-live, finishing in minutes.</li>
       <li>The new tables were checked value by value against the original before reports switched over.</li>
-      <li>Retiring the old schedules frees up to about 6 hours of daily run time on the capacity the company pays for.</li>
+      <li>Retiring the old schedules frees up hours of daily run time on the capacity the company pays for.</li>
       <li>I wrote a 50-page developer reference and an 18-page analyst guide, so others can query the tables, build reports and add features safely.</li>
       <li>The same pattern is now being applied to the company's other data sources.</li>
     </ul>
@@ -219,12 +219,22 @@
       <li><strong>One look across the reports.</strong> All of the pipeline's reports share the company's branding, status colours and layout, and drill from the lineage into a table's documentation and run history.</li>
     </ul>
 
+    <h2 id="shared-toolkit">From one pipeline to a shared toolkit</h2>
+    <p>The design has since spread to the company's other data, so the parts every pipeline needs are becoming shared tools instead of copies.</p>
+    <ul>
+      <li><strong>A versioned library.</strong> The framework's base classes are being packaged as a Python library with its own tests. Each pipeline will name the exact version it uses, so an update reaches one pipeline at a time. It is being tried in the test copies first.</li>
+      <li><strong>Reports as code.</strong> A report kit writes Power BI reports from Python scripts, with one theme, header and layout. A change to the look is made once, and reports can be reviewed and versioned like any other code. It can also convert a hand-built report into a script and check that nothing changed.</li>
+      <li><strong>One nightly chain.</strong> Separate nightly jobs now run as a single chain in the order they depend on each other, and a failure anywhere still shows up as a failure.</li>
+      <li><strong>One place to look.</strong> A diagnostics app gathers several workspaces' run histories into one report: what succeeded, what failed and what never started. A warning goes out when something needs attention.</li>
+      <li><strong>A way to answer back.</strong> Each app's report ends with a page for sending in suggestions, so the people using it can shape what comes next.</li>
+    </ul>
+
     <h2>Tools</h2>
     <ul class="tools">
       <li>Python</li><li>Polars</li><li>DuckDB SQL</li><li>Delta Lake (delta-rs)</li><li>Microsoft Fabric</li><li>Power BI</li><li>REST APIs</li><li>Object-oriented design</li><li>Medallion architecture</li>
     </ul>
 
-    <p class="note">Company and system names are left out; figures are from the project's own documentation.</p>
+    <p class="note">System names and exact figures are left out.</p>
   </main>
 </body>
 </html>
