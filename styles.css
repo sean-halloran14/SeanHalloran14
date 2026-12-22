@@ -709,7 +709,10 @@ body.is-flying { cursor: crosshair; user-select: none; }
 }
 
 /* ---------- Inside the Work building (office.js) ----------
-   A full-screen walk-around office with a text box at the bottom. */
+   A full-screen walk-around office with a text box at the bottom. On touch
+   screens the room is in a frame, with the joystick (joystick.js) and a Look
+   button in a panel of their own below it, or beside it on a phone held
+   sideways, so they never cover the room. */
 .office {
   position: fixed;
   inset: 0;
@@ -725,6 +728,8 @@ body.is-flying { cursor: crosshair; user-select: none; }
   from { opacity: 0; filter: brightness(0); }
   to { opacity: 1; filter: none; }
 }
+/* (A computer has no panel: the frame is the whole screen.) */
+.office-frame { position: absolute; inset: 0; overflow: hidden; }
 .office-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .office-close {
   position: absolute;
@@ -800,45 +805,50 @@ body.is-flying { cursor: crosshair; user-select: none; }
 }
 .office-dialog-more[hidden] { display: none; }
 @keyframes office-more { to { transform: translateY(4px); } }
-/* Touch controls: a d-pad bottom left and an A button bottom right. */
-.office-pad, .office-a { display: none; }
+/* Touch screens: the frame, and the controls' panel. */
+.office-look { display: none; }
 .office.is-touch .office-help { display: none; }
-.office.is-touch .office-pad {
-  display: grid;
-  position: absolute;
-  left: 18px;
-  bottom: 24px;
-  grid-template: repeat(3, 56px) / repeat(3, 56px);
+.office.is-touch {
+  --office-panel: calc(124px + 22px + 30px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(var(--brown), var(--brown-deep));
 }
-.office.is-touch .office-a {
+.office.is-touch .office-frame {
+  inset: calc(10px + env(safe-area-inset-top, 0px)) 10px var(--office-panel);
+  border: 4px solid var(--brown-deep);
+  border-radius: 16px;
+  box-shadow: 0 0 0 3px var(--tan-dark);
+  background: #17110c;
+}
+.office.is-touch .office-close { top: 8px; right: 8px; }
+.office.is-touch .office-dialog { bottom: 14px; width: calc(100% - 32px); }
+.office.is-touch .office-look {
   display: block;
   position: absolute;
-  right: 22px;
-  bottom: 70px;
-  width: 76px;
-  height: 76px;
+  left: calc(26px + env(safe-area-inset-left, 0px));
+  bottom: calc(40px + env(safe-area-inset-bottom, 0px));
+  width: 88px;
+  height: 88px;
   border: 4px solid var(--brown-deep);
   border-radius: 50%;
   background: var(--ember);
   color: var(--cream);
-  font: 700 1.5rem "Space Grotesk", sans-serif;
+  font: 700 1.1rem "Space Grotesk", sans-serif;
   box-shadow: 3px 3px 0 var(--brown-deep);
-}
-.office-pad button {
-  border: 3px solid var(--brown-deep);
-  border-radius: 10px;
-  background: var(--cream);
-  color: var(--ink);
-  font-size: 1.1rem;
-  box-shadow: 2px 2px 0 var(--brown-deep);
+  opacity: 0.45;
   touch-action: none;
+  transition: opacity 0.15s;
 }
-/* While the text box is up, tapping it moves the text on (the controls step aside). */
-.office.has-dialog .office-pad, .office.has-dialog .office-a { display: none; }
-.office-pad-up { grid-area: 1 / 2; }
-.office-pad-left { grid-area: 2 / 1; }
-.office-pad-right { grid-area: 2 / 3; }
-.office-pad-down { grid-area: 3 / 2; }
+.office.is-touch .office-look.is-ready { opacity: 1; }
+.is-stick-left .office.is-touch .office-look { left: auto; right: calc(26px + env(safe-area-inset-right, 0px)); }
+.is-in-office .joystick { z-index: 46; }   /* on its panel */
+@media (orientation: landscape) and (max-height: 600px) {
+  .office.is-touch { --office-panel: calc(124px + 18px + 30px + env(safe-area-inset-right, 0px)); }
+  .office.is-touch .office-frame { inset: 10px var(--office-panel) 10px calc(10px + env(safe-area-inset-left, 0px)); }
+  .office.is-touch .office-look { left: auto; right: calc(36px + env(safe-area-inset-right, 0px)); bottom: auto; top: 40px; }
+  .is-stick-left .office.is-touch { --office-panel: calc(124px + 18px + 30px + env(safe-area-inset-left, 0px)); }
+  .is-stick-left .office.is-touch .office-frame { inset: 10px calc(10px + env(safe-area-inset-right, 0px)) 10px var(--office-panel); }
+  .is-stick-left .office.is-touch .office-look { right: auto; left: calc(36px + env(safe-area-inset-left, 0px)); }
+}
 @media (prefers-reduced-motion: reduce) {
   .office.is-entering, .office-dialog-more { animation: none; }
 }

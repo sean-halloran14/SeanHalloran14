@@ -2,7 +2,7 @@
 // Inside the places: little walk-around rooms
 // =============================================================================
 // Clicking or tapping one of the places' buildings (town.js) opens its room:
-// a top-down, tile-by-tile room where a small version of the cartoon walks
+// a top-down room where a small version of the cartoon walks
 // around and looks at what's there. Each item listed under the place's item
 // in .planet-list in index.html (its moons) has a station; a board by the
 // door introduces the place itself (OFFICE.rooms has each room's look):
@@ -24,8 +24,16 @@
 // Walk up to a station and look at it to read about it, page by page, in a
 // box at the bottom, ending with its tools and links.
 //
-//   Walk  - arrow keys or WASD (or the d-pad on touch screens)
-//   Look  - Space, Enter or Z (or the A button) while facing something
+// Walking works like flying (flight.js):
+//
+//   Hold  - press and hold and the cartoon walks towards the pointer
+//   Tap   - a quick click or tap walks there, round the furniture; on a
+//           station, it walks up and looks at it
+//   Keys  - arrow keys or WASD
+//   Stick - on touch screens, the same joystick (joystick.js). It sits in a
+//           panel of its own and the room is in a frame above it (beside
+//           it when the phone is on its side): styles.css, .office-frame
+//   Look  - Space, Enter, E or Z (or the Look button) by something
 //   Leave - walk out of the door, Escape, or the x button
 //
 // Stations you've looked at get a tick; the rest show a "!".
@@ -35,7 +43,8 @@
 //
 // Uses from sun.js: getPlanetItem, getSunColour, SUN. From town.js:
 // getPlaceMood, getPaintRgb, getMixedRgb, getRgbText, getMoodRgb. From
-// background.js: BG.
+// background.js: BG. From flight.js: FLIGHT, setFlightStop. From
+// joystick.js: setStickReleased.
 // =============================================================================
 
 const OFFICE = {
@@ -45,12 +54,13 @@ const OFFICE = {
   start: { x: 7, y: 9 },   // where you come in, facing up
   minTile: 44,             // tile size range, px (the office is scrolled if it doesn't fit)
   maxTile: 72,
-  stepTime: 0.17,          // seconds to walk one tile
+  walkSpeed: 5.9,          // walking speed, tiles per second (speeding up and stopping as in FLIGHT)
+  holdSpeed: 4,            // holding: speed per tile between the cartoon and the pointer, up to walkSpeed
+  body: 0.3,               // half the width of the space the cartoon takes up, tiles
+  lookReach: 1.05,         // how close (from its middle) something has to be to look at it, tiles
   typeSpeed: 70,           // letters per second in the text box
   pageLength: 170,         // letters per page, at most (pages break between sentences)
   ink: 0.065,              // outline width, tiles
-  touchRoom: 240,          // on tall touch screens, room left below the office for the controls, px
-  touchTop: 70,            // ...and the office's top edge there, px
   fallbackIntro: "A desk with something on it.",
   // Each room, by its place's data-icon: the name on the wall and the board,
   // the back wall's colour bands (top to bottom) and windows (tile x), the
@@ -173,24 +183,22 @@ officeBox.setAttribute("role", "dialog");
 officeBox.setAttribute("aria-label", "Inside the Work building");
 officeBox.tabIndex = -1;
 officeBox.innerHTML = [
+  '<div class="office-frame">',
   '<canvas class="office-canvas" aria-hidden="true"></canvas>',
   '<button class="office-close" type="button" aria-label="Leave the building">&times;</button>',
-  '<p class="office-help">Arrow keys or WASD to walk &middot; Space or Enter to look &middot; Esc to leave</p>',
-  '<div class="office-pad" aria-hidden="true">',
-  '  <button class="office-pad-up" type="button" tabindex="-1" data-dir="up">&#9650;</button>',
-  '  <button class="office-pad-left" type="button" tabindex="-1" data-dir="left">&#9664;</button>',
-  '  <button class="office-pad-right" type="button" tabindex="-1" data-dir="right">&#9654;</button>',
-  '  <button class="office-pad-down" type="button" tabindex="-1" data-dir="down">&#9660;</button>',
-  '</div>',
-  '<button class="office-a" type="button" tabindex="-1" aria-hidden="true">A</button>',
+  '<p class="office-help">Hold, click or use the arrow keys to walk &middot; Space to look &middot; Esc to leave</p>',
   '<div class="office-dialog" hidden>',
   '  <p class="office-dialog-text" aria-live="polite"></p>',
   '  <div class="office-dialog-links"></div>',
   '  <span class="office-dialog-more" aria-hidden="true">&#9660;</span>',
   '</div>',
+  '</div>',
+  '<button class="office-look" type="button" tabindex="-1" aria-hidden="true">Look</button>',
 ].join("");
 document.body.appendChild(officeBox);
 
+const officeFrame = officeBox.querySelector(".office-frame");
+const officeLook = officeBox.querySelector(".office-look");
 const officeCanvas = officeBox.querySelector(".office-canvas");
 const officeContext = officeCanvas.getContext("2d");
 const officeDialog = officeBox.querySelector(".office-dialog");
@@ -203,7 +211,20 @@ const officeState = {
   place: "company",        // whose room this is (its data-icon)
   room: null,              // OFFICE.rooms[place]
   things: [],              // stations and props: { kind, x, y, w, h, item, icon, text }
-  player: { x: 7, y: 9, fromX: 7, fromY: 9, moveStart: 0, moving: false, facing: "up", steps: 0 },
+  player: { x: 7, y: 9, vx: 0, vy: 0, facing: "up", walked: 0 },   // tiles (fractions too), tiles per second
+  stickX: 0,               // the joystick, each -1..1 (setOfficeStick)
+  stickY: 0,
+  pointerId: null,         // the pointer held on the room, if any
+  downAt: 0,               // when and where it was pressed, and where it is now (client px)
+  downX: 0,
+  downY: 0,
+  pointerX: 0,
+  pointerY: 0,
+  isHolding: false,        // has the press turned into a walk?
+  path: [],                // tiles still to walk to after a tap
+  pathThing: null,         // ...and what to look at on arrival
+  left: 0,                 // where the room is in its frame (px)
+  top: 0,
   held: [],                // direction keys held, most recent last
   seen: new Set(),         // stations looked at (by list index)
   dialog: null,            // { pages, page, shown, startedAt, thing }
@@ -304,11 +325,12 @@ function setOfficeOpen(place) {
   const player = officeState.player;
   player.x = OFFICE.start.x;
   player.y = OFFICE.start.y;
-  player.fromX = player.x;
-  player.fromY = player.y;
-  player.moving = false;
   player.facing = "up";
+  setOfficeStill();
   officeState.held = [];
+  // The joystick changes hands: let go of it, and of the flight.
+  setFlightStop();
+  setStickReleased();
   officeState.dialog = null;
   officeDialog.hidden = true;
   officeBox.classList.remove("has-dialog");
@@ -334,6 +356,9 @@ function setOfficeClosed() {
   officeDialog.hidden = true;
   officeState.dialog = null;
   document.body.classList.remove("is-in-office");
+  setOfficeStill();
+  officeState.held = [];
+  setStickReleased();
   cancelAnimationFrame(officeState.frame);
 }
 
@@ -383,6 +408,7 @@ function getOfficePages(thing) {
 function setOfficeDialog(thing) {
   const pages = getOfficePages(thing);
   officeState.dialog = { pages: pages, page: 0, startedAt: performance.now(), thing: thing };
+  setOfficeStill();
   officeDialog.hidden = false;
   officeBox.classList.add("has-dialog");
   officeDialogLinks.textContent = "";
@@ -475,68 +501,354 @@ function setOfficeDialogClosed() {
 
 // ---------- Walking and looking ----------
 
+function setOfficeStill() {
+  // Stops walking and forgets where it was going (keys and the stick carry
+  // on if they're still held).
+  officeState.player.vx = 0;
+  officeState.player.vy = 0;
+  officeState.pointerId = null;
+  officeState.isHolding = false;
+  officeState.path = [];
+  officeState.pathThing = null;
+}
+
+function getOfficeThingDistance(thing) {
+  // From the cartoon's middle to the nearest bit of a thing, tiles.
+  const cx = officeState.player.x + 0.5;
+  const cy = officeState.player.y + 0.5;
+  const dx = Math.max(thing.x - cx, 0, cx - thing.x - thing.w);
+  const dy = Math.max(thing.y - cy, 0, cy - thing.y - thing.h);
+  return Math.hypot(dx, dy);
+}
+
+function getOfficeThingInReach() {
+  // What Look would look at: whatever the cartoon faces, or else the
+  // nearest thing close by. Null if there's nothing.
+  const player = officeState.player;
+  const step = OFFICE_DIRECTIONS[player.facing];
+  const faced = getOfficeThingAt(player.x + 0.5 + step.x * 0.9, player.y + 0.5 + step.y * 0.9);
+  if (faced && (faced.item !== null || faced.text)) {
+    return faced;
+  }
+  let nearest = null;
+  let best = OFFICE.lookReach;
+  for (const thing of officeState.things) {
+    const distance = getOfficeThingDistance(thing);
+    if ((thing.item !== null || thing.text) && distance < best) {
+      nearest = thing;
+      best = distance;
+    }
+  }
+  return nearest;
+}
+
+function setOfficeFacing(x, y) {
+  // Turns to face mostly the way (x, y) points. On a diagonal it keeps
+  // facing as it was, so it doesn't flicker between two ways.
+  const player = officeState.player;
+  const isSide = player.facing === "left" || player.facing === "right";
+  const across = Math.abs(x) * (isSide ? 1.3 : 1);
+  const down = Math.abs(y) * (isSide ? 1 : 1.3);
+  if (across === 0 && down === 0) {
+    return;
+  }
+  if (across > down) {
+    player.facing = x < 0 ? "left" : "right";
+  } else {
+    player.facing = y < 0 ? "up" : "down";
+  }
+}
+
 function setOfficeAction() {
   if (officeState.dialog) {
     setOfficeDialogNext();
     return;
   }
-  const player = officeState.player;
-  if (player.moving) {
+  setOfficeLookedAt(getOfficeThingInReach());
+}
+
+function setOfficeLookedAt(thing) {
+  if (!thing || (thing.item === null && !thing.text)) {
     return;
   }
-  const step = OFFICE_DIRECTIONS[player.facing];
-  const thing = getOfficeThingAt(player.x + step.x, player.y + step.y);
-  if (thing && (thing.item !== null || thing.text)) {
-    setOfficeDialog(thing);
+  const player = officeState.player;
+  setOfficeFacing(
+    Math.min(thing.x + thing.w, Math.max(thing.x, player.x + 0.5)) - player.x - 0.5,
+    Math.min(thing.y + thing.h, Math.max(thing.y, player.y + 0.5)) - player.y - 0.5
+  );
+  setOfficeDialog(thing);
+}
+
+function getIsOfficeFree(x, y) {
+  // Is there room for the cartoon with its tile corner at (x, y)?
+  const near = 0.5 - OFFICE.body;
+  const far = 0.5 + OFFICE.body - 0.0001;
+  for (const cornerX of [x + near, x + far]) {
+    for (const cornerY of [y + near, y + far]) {
+      if (!getIsOfficeWalkable(Math.floor(cornerX), Math.floor(cornerY))) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function getIsOfficeClear(fromX, fromY, toX, toY) {
+  // Can it walk straight from one spot to another?
+  const steps = Math.ceil(Math.hypot(toX - fromX, toY - fromY) / 0.1);
+  for (let i = 1; i <= steps; i++) {
+    if (!getIsOfficeFree(fromX + (toX - fromX) * i / steps, fromY + (toY - fromY) * i / steps)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getOfficePath(isThere) {
+  // The shortest way, tile by tile, to the nearest tile isThere(x, y) says
+  // yes to. Null if there's no way.
+  const player = officeState.player;
+  const start = { x: Math.round(player.x), y: Math.round(player.y), from: null };
+  const queue = [start];
+  const visited = new Set([start.x + "," + start.y]);
+  while (queue.length > 0) {
+    const tile = queue.shift();
+    if (isThere(tile.x, tile.y)) {
+      const path = [];
+      for (let at = tile; at !== null; at = at.from) {
+        path.unshift({ x: at.x, y: at.y });
+      }
+      return path;
+    }
+    for (const step of Object.values(OFFICE_DIRECTIONS)) {
+      const x = tile.x + step.x;
+      const y = tile.y + step.y;
+      if (!visited.has(x + "," + y) && getIsOfficeWalkable(x, y)) {
+        visited.add(x + "," + y);
+        queue.push({ x: x, y: y, from: tile });
+      }
+    }
+  }
+  return null;
+}
+
+function getOfficePointerSpot(clientX, clientY) {
+  // Where a point on the screen is in the room, tiles.
+  const box = officeCanvas.getBoundingClientRect();
+  return {
+    x: (clientX - box.left - officeState.left) / officeState.tile,
+    y: (clientY - box.top - officeState.top) / officeState.tile,
+  };
+}
+
+function setOfficeTapped(clientX, clientY) {
+  // A quick tap: walk there, or up to the thing tapped and look at it.
+  const spot = getOfficePointerSpot(clientX, clientY);
+  const x = Math.floor(spot.x);
+  const y = Math.floor(spot.y);
+  let thing = getOfficeThingAt(x, y) || getOfficeThingAt(x, y + 1);   // (they're drawn taller than their tiles)
+  if (thing && getIsOfficeWalkable(x, y) && thing.item === null) {
+    thing = null;   // the floor behind something small
+  }
+  let path = null;
+  if (thing) {
+    path = getOfficePath(function (tileX, tileY) {
+      const besideX = tileY >= thing.y && tileY < thing.y + thing.h && (tileX === thing.x - 1 || tileX === thing.x + thing.w);
+      const besideY = tileX >= thing.x && tileX < thing.x + thing.w && (tileY === thing.y - 1 || tileY === thing.y + thing.h);
+      return besideX || besideY;
+    });
+  } else {
+    path = getOfficePath(function (tileX, tileY) {
+      return tileX === x && tileY === y;
+    });
+  }
+  officeState.path = path || [];
+  officeState.pathThing = path ? thing : null;
+}
+
+function getOfficeHoldVelocity() {
+  // As flight.js's getHoldVelocity: towards the held pointer, faster the
+  // further away it is. Null when nothing is held.
+  if (officeState.pointerId === null) {
+    return null;
+  }
+  if (!officeState.isHolding) {
+    const moved = Math.hypot(officeState.pointerX - officeState.downX, officeState.pointerY - officeState.downY);
+    if (performance.now() - officeState.downAt < FLIGHT.holdDelay && moved < FLIGHT.holdMove) {
+      return null;
+    }
+    officeState.isHolding = true;
+  }
+  const spot = getOfficePointerSpot(officeState.pointerX, officeState.pointerY);
+  const dx = spot.x - officeState.player.x - 0.5;
+  const dy = spot.y - officeState.player.y - 0.5;
+  const distance = Math.hypot(dx, dy);
+  if (distance < 0.15) {
+    return { x: 0, y: 0 };
+  }
+  const speed = Math.min(OFFICE.walkSpeed, distance * OFFICE.holdSpeed);
+  return { x: dx / distance * speed, y: dy / distance * speed };
+}
+
+function getOfficeKeyVelocity() {
+  let x = 0;
+  let y = 0;
+  for (const direction of officeState.held) {
+    x += OFFICE_DIRECTIONS[direction].x;
+    y += OFFICE_DIRECTIONS[direction].y;
+  }
+  const length = Math.hypot(x, y);
+  if (length === 0) {
+    return null;
+  }
+  return { x: x / length * OFFICE.walkSpeed, y: y / length * OFFICE.walkSpeed };
+}
+
+function setOfficeStick(x, y) {
+  // Used by joystick.js while inside: how far the thumb stick is pushed.
+  officeState.stickX = x;
+  officeState.stickY = y;
+}
+
+function getOfficeStickVelocity() {
+  // The same gentle curve as flying (flight.js, getStickVelocity).
+  const length = Math.hypot(officeState.stickX, officeState.stickY);
+  if (length === 0) {
+    return null;
+  }
+  const speed = OFFICE.walkSpeed * Math.pow(Math.min(1, length), 1.5);
+  return { x: officeState.stickX / length * speed, y: officeState.stickY / length * speed };
+}
+
+function getOfficePathVelocity(elapsed) {
+  // After a tap: straight to the furthest tile of the path it can walk
+  // directly to, slowing down for the last one. Null once it's there.
+  const player = officeState.player;
+  const path = officeState.path;
+  while (path.length > 1 && getIsOfficeClear(player.x, player.y, path[1].x, path[1].y)) {
+    path.shift();
+  }
+  if (path.length === 0) {
+    return null;
+  }
+  const dx = path[0].x - player.x;
+  const dy = path[0].y - player.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance < 0.06) {
+    path.shift();
+    if (path.length === 0) {
+      const thing = officeState.pathThing;
+      officeState.pathThing = null;
+      player.vx = 0;
+      player.vy = 0;
+      setOfficeLookedAt(thing);
+    }
+    return null;
+  }
+  let speed = OFFICE.walkSpeed;
+  if (path.length === 1) {
+    speed = Math.min(speed, distance * 8);
+  }
+  speed = Math.min(speed, distance / Math.max(elapsed, 0.001));
+  return { x: dx / distance * speed, y: dy / distance * speed };
+}
+
+function setOfficeMoved(dx, dy) {
+  // Moves the cartoon, sliding along walls and furniture. Walking square
+  // into the edge of a gap (the door, say) edges it round into it.
+  const player = officeState.player;
+  for (const [axis, other, step, across] of [["x", "y", dx, dy], ["y", "x", dy, dx]]) {
+    if (step === 0) {
+      continue;
+    }
+    const isFree = function (value) {
+      return axis === "x" ? getIsOfficeFree(value, player.y) : getIsOfficeFree(player.x, value);
+    };
+    if (isFree(player[axis] + step)) {
+      player[axis] += step;
+      continue;
+    }
+    // Up against something: go as far as it can.
+    let share = 1;
+    for (let i = 0; i < 6; i++) {
+      share /= 2;
+      if (isFree(player[axis] + step * share)) {
+        player[axis] += step * share;
+      }
+    }
+    if (Math.abs(across) < Math.abs(step) * 0.3) {
+      const lane = Math.round(player[other]);
+      const ahead = Math.round(player[axis]) + Math.sign(step);
+      const isOpen = axis === "x" ? getIsOfficeWalkable(ahead, lane) : getIsOfficeWalkable(lane, ahead);
+      if (isOpen) {
+        const nudge = Math.max(-Math.abs(step), Math.min(Math.abs(step), lane - player[other]));
+        const spot = { x: player.x, y: player.y };
+        spot[other] += nudge;
+        if (getIsOfficeFree(spot.x, spot.y)) {
+          player[other] = spot[other];
+        }
+      }
+    }
   }
 }
 
 function setOfficeWalk(now) {
-  const player = officeState.player;
-  if (player.moving) {
-    if ((now - player.moveStart) / 1000 >= OFFICE.stepTime) {
-      player.moving = false;
-      player.fromX = player.x;
-      player.fromY = player.y;
-      if (player.x === OFFICE.door.x && player.y === OFFICE.door.y) {
-        setOfficeClosed();
-        return;
-      }
-    } else {
-      return;
-    }
-  }
-  if (officeState.dialog || officeState.held.length === 0) {
+  const elapsed = Math.min(1 / 20, Math.max(0, (now - officeState.lastTime) / 1000));
+  officeState.lastTime = now;
+  if (officeState.dialog) {
     return;
   }
-  const direction = officeState.held[officeState.held.length - 1];
-  player.facing = direction;
-  const step = OFFICE_DIRECTIONS[direction];
-  const x = player.x + step.x;
-  const y = player.y + step.y;
-  if (getIsOfficeWalkable(x, y)) {
-    player.fromX = player.x;
-    player.fromY = player.y;
-    player.x = x;
-    player.y = y;
-    player.moving = true;
-    player.moveStart = now;
-    player.steps += 1;
-  }
-}
-
-function getOfficePlayerSpot(now) {
-  // The player's position in tiles, part way between tiles while walking.
   const player = officeState.player;
-  if (!player.moving) {
-    return { x: player.x, y: player.y, walking: 0 };
+  let targetX = 0;
+  let targetY = 0;
+  let isActive = false;
+  for (const ask of [getOfficeHoldVelocity(), getOfficeKeyVelocity(), getOfficeStickVelocity()]) {
+    if (ask !== null) {
+      targetX += ask.x;
+      targetY += ask.y;
+      isActive = true;
+    }
   }
-  const t = Math.min(1, (now - player.moveStart) / 1000 / OFFICE.stepTime);
-  return {
-    x: player.fromX + (player.x - player.fromX) * t,
-    y: player.fromY + (player.y - player.fromY) * t,
-    walking: t,
-  };
+  if (isActive) {
+    officeState.path = [];   // steering takes over from a tap
+    officeState.pathThing = null;
+    const speed = Math.hypot(targetX, targetY);
+    if (speed > OFFICE.walkSpeed) {
+      targetX *= OFFICE.walkSpeed / speed;
+      targetY *= OFFICE.walkSpeed / speed;
+    }
+  }
+  const pathAsk = isActive ? null : getOfficePathVelocity(elapsed);
+  if (officeState.dialog) {
+    return;   // it got there and is looking at something
+  }
+  if (pathAsk !== null) {
+    player.vx = pathAsk.x;   // exactly along the path, so it doesn't swing into the furniture
+    player.vy = pathAsk.y;
+    targetX = pathAsk.x;
+    targetY = pathAsk.y;
+  } else if (officeMotion.matches) {
+    player.vx = targetX;
+    player.vy = targetY;
+  } else {
+    // Feet grip better than the air: twice as quick to start and stop as flying.
+    const ease = 1 - Math.exp(-2 * (isActive ? FLIGHT.accel : FLIGHT.brake) * elapsed);
+    player.vx += (targetX - player.vx) * ease;
+    player.vy += (targetY - player.vy) * ease;
+    if (!isActive && Math.hypot(player.vx, player.vy) < 0.15) {
+      player.vx = 0;
+      player.vy = 0;
+    }
+  }
+  setOfficeFacing(targetX, targetY);
+  const fromX = player.x;
+  const fromY = player.y;
+  setOfficeMoved(player.vx * elapsed, player.vy * elapsed);
+  const moved = Math.hypot(player.x - fromX, player.y - fromY);
+  player.walked = moved > 0.002 ? player.walked + moved : 0;
+  if (player.y > OFFICE.door.y - 0.4) {
+    setOfficeClosed();   // out of the door
+  }
 }
 
 // ---------- Drawing ----------
@@ -1193,7 +1505,7 @@ function setOfficePlayer(spot, seconds) {
   const facing = officeState.player.facing;
   const cx = spot.x + 0.5;
   const cy = spot.y + 0.5;
-  const stride = spot.walking > 0 ? Math.sin(spot.walking * Math.PI) * (officeState.player.steps % 2 === 0 ? 1 : -1) : 0;
+  const stride = Math.sin(spot.walked * Math.PI);   // one step per tile
   context.save();
   context.translate(cx, cy);
   // Shadow.
@@ -1255,23 +1567,22 @@ function setOfficePlayer(spot, seconds) {
 function setOfficeDrawn(now) {
   const seconds = officeMotion.matches ? 0 : now / 1000;
   const ratio = Math.min(2, window.devicePixelRatio || 1);
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const width = officeFrame.clientWidth;
+  const height = officeFrame.clientHeight;
   if (officeCanvas.width !== Math.round(width * ratio) || officeCanvas.height !== Math.round(height * ratio)) {
     officeCanvas.width = Math.round(width * ratio);
     officeCanvas.height = Math.round(height * ratio);
   }
   // Tile size: fit the office if possible, within the range. On a tall
-  // phone screen, use the height (the office scrolls sideways) and keep
-  // room at the bottom for the controls.
+  // phone screen, fill the frame's height (the office scrolls sideways).
   const touchTall = officeTouch.matches && height > width * 1.2;
-  let fit = Math.min(width / OFFICE.cols, (height - 40) / OFFICE.rows);
+  let fit = Math.min(width / OFFICE.cols, (height - (officeTouch.matches ? 0 : 40)) / OFFICE.rows);
   if (touchTall) {
-    fit = Math.max(fit, (height - OFFICE.touchRoom) / OFFICE.rows);
+    fit = Math.max(fit, height / OFFICE.rows);
   }
   const tile = Math.max(OFFICE.minTile, Math.min(OFFICE.maxTile, Math.floor(fit)));
   officeState.tile = tile;
-  const spot = getOfficePlayerSpot(now);
+  const spot = officeState.player;
   // The camera: centre on the player, kept inside the office (or the whole
   // office centred, if it fits).
   const mapWidth = OFFICE.cols * tile;
@@ -1283,9 +1594,9 @@ function setOfficeDrawn(now) {
   }
   if (mapHeight > height) {
     top = Math.min(0, Math.max(height - mapHeight, height / 2 - (spot.y + 0.5) * tile));
-  } else if (touchTall) {
-    top = Math.min(top, OFFICE.touchTop);   // up top, with the controls below
   }
+  officeState.left = left;
+  officeState.top = top;
   const context = officeContext;
   // The light inside follows the time of day outside the building.
   let mood = { sunset: 1, night: 0, dawn: 0 };
@@ -1353,6 +1664,13 @@ function setOfficeFrame(now) {
     return;
   }
   setOfficeDialogText();
+  // The Look button lights up by something to look at, and turns the pages.
+  const isReady = officeState.dialog !== null || getOfficeThingInReach() !== null;
+  officeLook.classList.toggle("is-ready", isReady);
+  const label = officeState.dialog ? "Next" : "Look";
+  if (officeLook.textContent !== label) {
+    officeLook.textContent = label;
+  }
   setOfficeDrawn(now);
 }
 
@@ -1381,7 +1699,7 @@ window.addEventListener("keydown", function (event) {
   const direction = OFFICE_KEYS[event.key];
   if (direction) {
     setOfficeHeld(direction, true);
-  } else if (event.key === " " || event.key === "Enter" || event.key === "z" || event.key === "Z") {
+  } else if (event.key === " " || event.key === "Enter" || event.key === "z" || event.key === "Z" || event.key === "e" || event.key === "E") {
     if (!event.repeat) {
       setOfficeAction();
     }
@@ -1407,6 +1725,8 @@ window.addEventListener("keyup", function (event) {
 
 window.addEventListener("blur", function () {
   officeState.held = [];
+  officeState.pointerId = null;
+  officeState.isHolding = false;
 });
 
 // The overlay keeps its pointer events to itself, so the world underneath
@@ -1419,25 +1739,45 @@ for (const type of ["pointerdown", "pointermove", "pointerup", "click", "wheel",
 
 officeBox.querySelector(".office-close").addEventListener("click", setOfficeClosed);
 
-for (const button of officeBox.querySelectorAll(".office-pad button")) {
-  const direction = button.dataset.dir;
-  button.addEventListener("pointerdown", function (event) {
-    event.preventDefault();
-    setOfficeHeld(direction, true);
-    try {
-      button.setPointerCapture(event.pointerId);   // keep walking if the thumb slides off
-    } catch (error) {
-      // (no capture for this pointer: it still walks until released)
+// Holding and tapping the room (setOfficeWalk).
+officeCanvas.addEventListener("pointerdown", function (event) {
+  if (event.button !== 0 || officeState.dialog || officeState.pointerId !== null) {
+    return;
+  }
+  officeState.pointerId = event.pointerId;
+  officeState.downAt = performance.now();
+  officeState.downX = event.clientX;
+  officeState.downY = event.clientY;
+  officeState.pointerX = event.clientX;
+  officeState.pointerY = event.clientY;
+  officeState.isHolding = false;
+  try {
+    officeCanvas.setPointerCapture(event.pointerId);   // keep walking if it slides off the room
+  } catch (error) {
+    // (no capture for this pointer: it still walks until released)
+  }
+});
+officeCanvas.addEventListener("pointermove", function (event) {
+  if (event.pointerId === officeState.pointerId) {
+    officeState.pointerX = event.clientX;
+    officeState.pointerY = event.clientY;
+  }
+});
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  officeCanvas.addEventListener(type, function (event) {
+    if (event.pointerId !== officeState.pointerId) {
+      return;
+    }
+    const isTap = type === "pointerup" && !officeState.isHolding;
+    officeState.pointerId = null;
+    officeState.isHolding = false;
+    if (isTap) {
+      setOfficeTapped(event.clientX, event.clientY);
     }
   });
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
-    button.addEventListener(type, function () {
-      setOfficeHeld(direction, false);
-    });
-  }
 }
 
-officeBox.querySelector(".office-a").addEventListener("pointerdown", function (event) {
+officeLook.addEventListener("pointerdown", function (event) {
   event.preventDefault();
   setOfficeAction();
 });

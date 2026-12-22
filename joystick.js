@@ -8,6 +8,8 @@
 // (flight.js, setFlightStick). The small arrows button swaps it to the other
 // side for left-handed use (the stardust meter swaps over too); the choice is
 // remembered on this device.
+// Inside a building the same stick walks the cartoon round the room
+// (office.js, setOfficeStick), from a panel below the room.
 // CSS shows it only on touch screens (styles.css, .joystick).
 // =============================================================================
 
@@ -29,6 +31,15 @@ const stickState = {
   isHidden: false,
 };
 
+function setStickSent(x, y) {
+  // Walks inside a building, flies outside.
+  if (typeof getIsInOffice === "function" && getIsInOffice()) {
+    setOfficeStick(x, y);
+  } else {
+    setFlightStick(x, y);
+  }
+}
+
 function setStickPush(clientX, clientY) {
   // Moves the knob under the finger (kept inside the base) and tells
   // flight.js how far it's pushed.
@@ -43,12 +54,12 @@ function setStickPush(clientX, clientY) {
 
   const push = Math.min(1, distance / stickState.reach);
   if (push < STICK.deadZone) {
-    setFlightStick(0, 0);
+    setStickSent(0, 0);
     return;
   }
   // Rescale so the push starts from 0 just past the dead zone.
   const scaled = (push - STICK.deadZone) / (1 - STICK.deadZone);
-  setFlightStick(dx / Math.hypot(dx, dy) * scaled, dy / Math.hypot(dx, dy) * scaled);
+  setStickSent(dx / Math.hypot(dx, dy) * scaled, dy / Math.hypot(dx, dy) * scaled);
 }
 
 function setStickStart(event) {
@@ -80,7 +91,17 @@ function setStickEnd(event) {
   stickState.pointerId = null;
   joystick.classList.remove("is-held");
   joystickKnob.style.transform = "";
+  setStickSent(0, 0);
+}
+
+function setStickReleased() {
+  // Used by office.js on the way in and out: whoever was using the stick
+  // stops, and the thumb has to press again.
+  if (stickState.pointerId !== null) {
+    setStickEnd({ pointerId: stickState.pointerId });
+  }
   setFlightStick(0, 0);
+  setOfficeStick(0, 0);
 }
 
 // ---------- Which hand ----------

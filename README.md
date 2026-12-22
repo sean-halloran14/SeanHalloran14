@@ -122,8 +122,9 @@ names or data.
   orb over one pops up an invitation to go in (press Enter or E, or click or tap it;
   `promptReach`, `promptKeys`, `promptTouch`). Settings in `TOWN` (`size`, `haze`, and each place's
   sign, label, size and pines in `places`).
-- `office.js` is the inside of each place: a top-down, tile-by-tile room where a small version of
-  the cartoon walks around (arrow keys or WASD, or a d-pad and A button on touch screens). Each
+- `office.js` is the inside of each place: a top-down room where a small version of
+  the cartoon walks around with the same controls as flying: hold, tap, arrow keys or WASD, or the
+  joystick on touch screens, which sits in a panel with the room in a frame above it. Each
   thing inside (the moons after the place's item in the list) has a station, and a board by the door
   introduces the place. Trolley Hospitality's office has stations themed on the group's businesses
   (a vending machine piping its sales into a tank, an old and a new micro-market fridge, a wall of
@@ -131,7 +132,7 @@ names or data.
   coffee service and a toy trolley round the rug; the university's lecture room has a chalkboard,
   rows of desks, a globe and textbooks; the cabin has climbing and paddling gear, a guitar and a
   chess game, a cider bar, a writing desk and a fireplace. All are painted in the same style, with
-  the light of the time of day outside. Face a station and press Space, Enter or A to read about it
+  the light of the time of day outside. Go up to a station and press Space, Enter or Look (or just tap it) to read about it
   page by page in a text box, ending with its tools and links; stations you've read get a tick.
   Walk out of the door, press Escape or use the x button to leave. The world outside stops drawing
   while you're inside. Each room's look, layout, slots, props and intro lines are in
