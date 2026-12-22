@@ -124,6 +124,7 @@ body {
 }
 
 /* The orb and planets (sun.js): a square canvas centred on the orb. */
+.sun-glow,
 .sun-layer {
   position: absolute;
   left: 0;
@@ -305,6 +306,7 @@ html.is-plain { overflow: auto; }
 html.is-plain body { touch-action: auto; background: #0d1a26; }
 .is-plain .page { position: relative; will-change: auto; width: auto; height: auto; overflow: visible; background: none; }
 .is-plain .page-bg,
+.is-plain .sun-glow,
 .is-plain .sun-layer,
 .is-plain .town-layer,
 .is-plain .meters,

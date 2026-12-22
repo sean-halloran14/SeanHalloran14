@@ -204,7 +204,7 @@ document.body.appendChild(officeBox);
 const officeFrame = officeBox.querySelector(".office-frame");
 const officeLook = officeBox.querySelector(".office-look");
 const officeCanvas = officeBox.querySelector(".office-canvas");
-const officeContext = officeCanvas.getContext("2d");
+const officeContext = getScreenContext(officeCanvas);
 const officeDialog = officeBox.querySelector(".office-dialog");
 const officeDialogText = officeBox.querySelector(".office-dialog-text");
 const officeDialogLinks = officeBox.querySelector(".office-dialog-links");

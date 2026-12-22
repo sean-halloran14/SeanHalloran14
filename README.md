@@ -91,7 +91,10 @@ names or data.
     shaders ready in the background (`setSwirlRendererStarted`). Windows' shader compiler copies every
     function out at each place it's called and unrolls every loop, which once took over a minute. So the
     landscape shader is compiled as three smaller programs (sky, mountains, forest: `PART`), its loops
-    use `COUNT(n)`, and big functions are called from one place only. Keep to that when changing it.
+    use `COUNT(n)`, big functions are called from one place only, and tests inside loops are multiplied
+    together rather than skipping with `continue`. Keep to that when changing it.
+  - Firefox on a computer is slow to show 2D canvases kept on the graphics card, so every canvas on
+    screen gets its context from `getScreenContext`, which keeps them in ordinary memory there.
   - The page is only a window on the world: when the orb nears its edge, `flight.js` slides the
     world back underneath (`setBackgroundShift` and friends) and moves the view to match, and only the
     newly uncovered strip of landscape is drawn.
@@ -103,8 +106,8 @@ names or data.
     `swirlSeed: 12345` in `BG` to keep one for good.
 - `sun.js` draws the centre point as a full-body cartoon of me (curly hair, sunglasses, big grin,
   green flannel, brown trousers, green sandals; colours in `SUN.avatar`) in a warm glow (settings in
-  `SUN`). It's still called the orb in the code. It also fills the labels and the details panels from
-  the list. (The planets that used to orbit it are switched off with `SUN.showPlanets`: each is a
+  `SUN`; the glow is the `.sun-glow` element, painted once and then only moved and scaled). It's still
+  called the orb in the code. It also fills the labels and the details panels from the list. (The planets that used to orbit it are switched off with `SUN.showPlanets`: each is a
   place in the world now.) It measures its own speed every frame (`setAvatarMotion`), whatever moved it,
   and blends between poses (`AVATAR_POSES`): hovering and waving with a hiking stick when still,
   leaning in fist-first flying sideways, arms up going up, flailing with knees tucked coming down.

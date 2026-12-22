@@ -66,7 +66,7 @@ document.body.appendChild(mapFlash);
 
 const mapView = mapBox.querySelector(".map-view");
 const mapCanvas = mapBox.querySelector(".map-art");
-const mapContext = mapCanvas.getContext("2d");
+const mapContext = getScreenContext(mapCanvas);
 const mapPins = mapBox.querySelector(".map-pins");
 const mapYou = mapBox.querySelector(".map-you");
 const mapTouch = window.matchMedia("(hover: none) and (pointer: coarse)");

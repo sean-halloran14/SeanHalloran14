@@ -448,6 +448,20 @@ function setCanvasPlacement(canvas) {
   canvas.style.height = "calc(100% + " + (2 * BG.margin) + "px)";
 }
 
+// Firefox on a computer draws 2D canvases on the graphics chip, but moving
+// several of them to the screen each frame that way takes it so long that the
+// site drops to 40 frames a second. Asked to expect reading back, it draws them
+// on the processor instead, and keeps up 60. (Other browsers are quickest left
+// alone. -moz-appearance is only known to Firefox.)
+const isFirefoxComputer = CSS.supports("-moz-appearance", "none")
+  && !window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+
+function getScreenContext(canvas) {
+  // The 2D context for a canvas that's shown on the page. Every such canvas
+  // should use this.
+  return canvas.getContext("2d", isFirefoxComputer ? { willReadFrequently: true } : undefined);
+}
+
 function getDrawingContext(canvas, resolution) {
   // Clears the canvas and returns a 2D context that draws in page pixels;
   // the transform scales them down to the canvas's resolution.
@@ -1122,14 +1136,18 @@ float getHash(vec2 p) {
 }
 
 float getNoise(vec2 p) {
+  // (getHash at the cell's four corners, all together: quicker to run and to
+  // compile.)
   vec2 cell = floor(p);
   vec2 f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = getHash(cell);
-  float b = getHash(cell + vec2(1.0, 0.0));
-  float c = getHash(cell + vec2(0.0, 1.0));
-  float d = getHash(cell + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  vec2 scale = vec2(127.1, 311.7);
+  vec4 corners = fract(sin(vec4(
+    dot(cell, scale), dot(cell + vec2(1.0, 0.0), scale),
+    dot(cell + vec2(0.0, 1.0), scale), dot(cell + vec2(1.0, 1.0), scale)
+  )) * 43758.5453);
+  vec2 across = mix(corners.xz, corners.yw, u.x);
+  return mix(across.x, across.y, u.y);
 }
 
 float getCurtainSway(vec2 p, float fk) {
@@ -1590,17 +1608,17 @@ vec3 getSkyBand(float up, vec3 mood) {
   return mix(colour, SPACE, smoothstep(3200.0, 6500.0, up));
 }
 
-vec3 getSky(vec2 w, vec3 mood) {
+vec3 getSky(vec2 w, vec3 mood, float wobbleNoise, float strokeNoise) {
   // Streaky bands of colour, stepped like brush strokes, with fine darker
   // strokes running through them.
   float up = u_layout.x - w.y;
-  float wobble = (getLoopFbm(vec2(w.x / getLoopUnit(900.0), w.y / 160.0) + u_seed, getLoopCells(900.0)) - 0.5) * 320.0;
+  float wobble = (wobbleNoise - 0.5) * 320.0;
   float banded = up + wobble;
   float bandHeight = 140.0;
   float within = fract(banded / bandHeight);
   banded = (floor(banded / bandHeight) + smoothstep(0.7, 1.0, within)) * bandHeight;
   vec3 colour = getSkyBand(max(banded, 0.0), mood);
-  float stroke = fract(getLoopFbm(vec2(w.x / getLoopUnit(700.0), w.y / 70.0) + u_seed + 4.0, getLoopCells(700.0)) * 7.0);
+  float stroke = fract(strokeNoise * 7.0);
   colour *= 1.0 - 0.2 * smoothstep(0.08, 0.0, stroke) * smoothstep(-100.0, 400.0, up);
   return colour;
 }
@@ -1659,11 +1677,33 @@ vec3 getStars(vec2 w, vec3 colour) {
 
 // ---------- Sky ribbons (the currents) ----------
 
-float getRiverValue(vec2 w) {
-  // The ribbon field: ribbons run along evenly spaced levels of one smooth
-  // field (u_riverSpacing apart), so they wind everywhere and, being levels
-  // of the same field, never cross.
-  return getLoopFbm(getLoopPoint(w, u_land.x) + u_seed + 13.0, getLoopCells(u_land.x));
+void getSkyNoise(vec2 w, float width, out vec2 sky, out vec3 river) {
+  // All the layered noise the sky needs, read in one place (see getLand).
+  // sky: the bands' wobble and the brush strokes (getSky).
+  // river: the ribbon field here, 6 px to the right and 6 px down. Ribbons
+  // run along evenly spaced levels of this one smooth field (u_riverSpacing
+  // apart), so they wind everywhere and, being levels of the same field,
+  // never cross. Not read where there are none (width 0).
+  sky = vec2(0.0);
+  river = vec3(0.0);
+  for (int i = 0; i < COUNT(5); i++) {
+    if (i > 1 && width < 0.001) {
+      break;
+    }
+    vec2 size = vec2(u_land.x);
+    vec2 point = w + vec2(i == 3 ? 6.0 : 0.0, i == 4 ? 6.0 : 0.0);
+    float start = 13.0;
+    if (i == 0) {
+      size = vec2(900.0, 160.0);
+      start = 0.0;
+    } else if (i == 1) {
+      size = vec2(700.0, 70.0);
+      start = 4.0;
+    }
+    float value = getLoopFbm(vec2(point.x / getLoopUnit(size.x), point.y / size.y) + u_seed + start, getLoopCells(size.x));
+    sky += value * vec2(i == 0 ? 1.0 : 0.0, i == 1 ? 1.0 : 0.0);
+    river += value * vec3(i == 2 ? 1.0 : 0.0, i == 3 ? 1.0 : 0.0, i == 4 ? 1.0 : 0.0);
+  }
 }
 
 float getRiverHalfWidth(vec2 w) {
@@ -1673,20 +1713,16 @@ float getRiverHalfWidth(vec2 w) {
   return width * smoothstep(u_land.z, u_land.z - u_land.w, w.y);
 }
 
-vec2 getRiver(vec2 w) {
+vec2 getRiver(vec3 values, float width) {
+  // From the ribbon field here, 6 px to the right and 6 px down (getSkyNoise),
+  // and a ribbon's half-width here.
   // x: how far from the middle of the nearest ribbon, in ribbon half-widths
   // (below 1 = in the ribbon). The field's slope turns its value into px,
   // so every ribbon keeps a steady width wherever it goes.
   // y: which way the ribbon flows here, as 0-1 round the circle (along the
   // field's contour).
-  float width = getRiverHalfWidth(w);
   if (width < 0.001) {
     return vec2(100.0, 0.0);
-  }
-  vec3 values = vec3(0.0);   // the field here, 6 px to the right and 6 px down
-  for (int i = 0; i < COUNT(3); i++) {
-    vec3 which = vec3(i == 0 ? 1.0 : 0.0, i == 1 ? 1.0 : 0.0, i == 2 ? 1.0 : 0.0);
-    values += which * getRiverValue(w + 6.0 * which.yz);
   }
   vec2 slopes = values.yz - values.x;
   // Folded, so the nearest ribbon sits at 0.
@@ -1880,46 +1916,28 @@ float getClearingAcross(float x, vec4 clearing) {
   return abs(dx - u_loop * floor(dx / u_loop + 0.5));
 }
 
-float getIsInOneClearing(vec2 p, float ragged, vec4 clearing) {
-  // 1 inside this clearing: within its half width (pulled in by up to
-  // 'ragged' px, so the edge isn't a straight line) and between the floor
-  // (and a little below it) and its depth up the hill.
-  if (clearing.z <= 0.0) {
-    return 0.0;
-  }
-  float across = getClearingAcross(p.x, clearing);
-  if (across > clearing.z - ragged) {
-    return 0.0;
-  }
-  // The top edge curves down towards the sides, like a dome cut into the trees.
-  float top = clearing.y - clearing.w * sqrt(max(0.0, 1.0 - pow(across / clearing.z, 2.0)));
-  if (p.y < top || p.y > clearing.y + 70.0) {
-    return 0.0;
-  }
-  return 1.0;
-}
-
-float getIsInClearing(vec2 p, float ragged) {
-  // 1 inside any of the places' clearings.
-  for (int i = 0; i < COUNT(3); i++) {
-    if (getIsInOneClearing(p, ragged, u_clearings[i]) > 0.5) {
-      return 1.0;
-    }
-  }
-  return 0.0;
-}
-
-float getIsInFrontOfPlace(float x, float base) {
-  // 1 for a tree standing just in front of a place's building (town.js
-  // paints those over the building).
+float getIsCleared(vec2 p, float ragged, float isTree) {
+  // 1 inside any of the places' clearings: within its half width (pulled in
+  // by up to 'ragged' px, so the edge isn't a straight line) and between the
+  // floor (and a little below it) and its depth up the hill. For a tree
+  // (isTree 1, p its foot), also 1 just in front of a place's building:
+  // town.js paints those over the building.
+  // (Yes-or-no tests are multiplied together here and below, rather than
+  // skipping out early: Windows' shader compiler gets through that in half
+  // the time.)
+  float cleared = 0.0;
   for (int i = 0; i < COUNT(3); i++) {
     vec4 clearing = u_clearings[i];
     vec4 front = u_clearingFronts[i];
-    if (clearing.z > 0.0 && getClearingAcross(x, clearing) < front.x && base > clearing.y && base < clearing.y + front.y) {
-      return 1.0;
-    }
+    float across = getClearingAcross(p.x, clearing);
+    // The top edge curves down towards the sides, like a dome cut into the trees.
+    float dome = across / max(clearing.z, 0.001);
+    float top = clearing.y - clearing.w * sqrt(max(0.0, 1.0 - dome * dome));
+    float inside = float(across <= clearing.z - ragged) * float(p.y >= top) * float(p.y <= clearing.y + 70.0);
+    float inFront = isTree * float(across < front.x) * float(p.y > clearing.y) * float(p.y < clearing.y + front.y);
+    cleared = max(cleared, max(inside, inFront) * float(clearing.z > 0.0));
   }
-  return 0.0;
+  return cleared;
 }
 
 vec4 getTrees(vec2 w, float hillTop, float sunX, vec3 mood) {
@@ -1939,54 +1957,39 @@ vec4 getTrees(vec2 w, float hillTop, float sunX, vec3 mood) {
   float frontBase = -1.0e9;
   vec3 lightTint = getMoodColour(mood, mix(PINE_LIGHT, ORANGE, 0.35), mix(PINE_LIGHT, GLOW, 0.4), mix(PINE_LIGHT, PASTEL_MINT, 0.4));
   vec3 haze = getSkyBand(200.0, mood);
-  for (int r = 0; r < COUNT(5); r++) {
-    float row = firstRow + float(r);
-    if (row < 0.0) {
-      continue;
-    }
-    for (int c = -1; c < COUNT(2); c++) {
-      vec2 id = vec2(cellX + float(c), row);
-      vec2 tag = vec2(getWrapped(id.x, treeCells), row);   // repeats each loop
-      float x = (id.x + 0.15 + 0.7 * getHash(tag + vec2(1.3, 0.0))) * spacing;
-      float base = hillTop + (row + 0.3 + 0.5 * getHash(tag + vec2(7.7, 0.0))) * rowStep;
-      if (base < w.y || base < frontBase) {
-        continue;
+  for (int i = 0; i < COUNT(15); i++) {   // five rows of three trees
+    float down = floor((float(i) + 0.5) / 3.0);
+    float row = firstRow + down;
+    float id = cellX + float(i) - down * 3.0 - 1.0;
+    vec2 tag = vec2(getWrapped(id, treeCells), row);   // repeats each loop
+    vec2 scale = vec2(127.1, 311.7);
+    vec4 random = fract(sin(vec4(     // getHash, four at once
+      dot(tag + vec2(1.3, 0.0), scale), dot(tag + vec2(7.7, 0.0), scale),
+      dot(tag + vec2(4.2, 0.0), scale), dot(tag + vec2(9.1, 2.3), scale)
+    )) * 43758.5453);
+    float x = (id + 0.15 + 0.7 * random.x) * spacing;
+    float base = hillTop + (row + 0.3 + 0.5 * random.y) * rowStep;
+    float tall = spacing * (1.5 + 1.1 * random.z) * (1.0 + row * 0.05);
+    float up = base - w.y;
+    float t = up / tall;
+    float tier = fract(t * 3.0 + 0.15);
+    // (A short trunk under the lowest tier.)
+    float halfWidth = spacing * (t < 0.08 ? 0.07 : 0.62 * (1.0 - t) * (0.5 + 0.5 * (1.0 - tier)));
+    float dx = w.x - x;
+    float covers = float(row >= 0.0) * float(up >= 0.0) * float(base >= frontBase) * float(up <= tall) * float(abs(dx) <= halfWidth);
+    if (covers > 0.5) {
+      float fromRiver = abs(x - getRiverX(base, sunX)) - getRiverWidth(base) - spacing * 0.3;
+      if (fromRiver >= 0.0 && getIsCleared(vec2(x, base), random.w * 90.0, 1.0) < 0.5) {
+        frontBase = base;
+        hit = 1.0;
+        colour = mix(PINE, haze, 0.3 * exp(-row * 0.6));
+        if (dx * sign(sunX - x) > halfWidth * 0.3) {
+          colour = mix(colour, lightTint, 0.55);
+        }
+        if (halfWidth - abs(dx) < u_world.z * 1.1 || (tier < 0.05 && t > 0.08)) {
+          colour = INK;
+        }
       }
-      float tall = spacing * (1.5 + 1.1 * getHash(tag + vec2(4.2, 0.0))) * (1.0 + row * 0.05);
-      float up = base - w.y;
-      if (up > tall) {
-        continue;
-      }
-      float t = up / tall;
-      float tier = fract(t * 3.0 + 0.15);
-      float halfWidth = spacing * 0.62 * (1.0 - t) * (0.5 + 0.5 * (1.0 - tier));
-      float dx = w.x - x;
-      // A short trunk under the lowest tier.
-      if (t < 0.08) {
-        halfWidth = spacing * 0.07;
-      }
-      if (abs(dx) > halfWidth) {
-        continue;
-      }
-      if (abs(x - getRiverX(base, sunX)) < getRiverWidth(base) + spacing * 0.3) {
-        continue;
-      }
-      if (getIsInClearing(vec2(x, base), getHash(tag + vec2(9.1, 2.3)) * 90.0) > 0.5) {
-        continue;   // the Work building's clearing
-      }
-      if (getIsInFrontOfPlace(x, base) > 0.5) {
-        continue;   // in front of a building: town.js paints these, over it
-      }
-      frontBase = base;
-      hit = 1.0;
-      vec3 tree = mix(PINE, haze, 0.3 * exp(-row * 0.6));
-      if (dx * sign(sunX - x) > halfWidth * 0.3) {
-        tree = mix(tree, lightTint, 0.55);
-      }
-      if (halfWidth - abs(dx) < u_world.z * 1.1 || (tier < 0.05 && t > 0.08)) {
-        tree = INK;
-      }
-      colour = tree;
     }
   }
   return vec4(colour, hit);
@@ -2046,7 +2049,7 @@ vec4 getForest(vec2 w, float hillTop, float sunX, vec3 mood, vec4 trees) {
   // trees close in round.
   float wobble = (getLoopNoise(vec2(w.x / getLoopUnit(70.0), w.y / 60.0), getLoopCells(70.0)) - 0.5) * 110.0;
   vec2 meadowPoint = vec2(w.x, w.y - wobble * 0.4);
-  if (getIsInClearing(meadowPoint, 50.0 - wobble) > 0.5) {
+  if (getIsCleared(meadowPoint, 50.0 - wobble, 0.0) > 0.5) {
     vec3 grass = mix(colour, mix(PINE, PINE_LIGHT, 0.3), 0.75);
     vec3 grassLit = getMoodColour(mood, mix(PINE_LIGHT, ORANGE, 0.3), mix(PINE_LIGHT, GLOW, 0.35), mix(PINE_LIGHT, PASTEL_MINT, 0.4));
     float stripe = getLoopNoise(vec2(w.x / getLoopUnit(140.0), w.y / 30.0), getLoopCells(140.0));
@@ -2105,9 +2108,27 @@ vec4 getLand(vec2 w) {
   // called from one place only, in a loop if need be: every call is copied
   // out in full when the shader is compiled.)
   vec3 tops = vec3(0.0);
+#if PART == 1
+  // Then how much this range's skyline drops over the 8 px round here.
+  vec4 range = vec4(0.0);   // top, height, haze, kind
+  float slope = 0.0;
+  for (int i = 0; i < COUNT(5); i++) {
+    if (i == 3) {
+      range = vec4(tops.y, u_ranges.y, 0.1, 1.0);     // the near range
+      if (w.y < tops.y) {
+        range = vec4(tops.x, u_ranges.x, 0.3, 0.0);   // the far one
+      }
+    }
+    float side = i == 3 ? -1.0 : (i == 4 ? 1.0 : 0.0);
+    float top = getTopOf(i < 3 ? float(i) : range.w, w.x + side * 4.0);
+    tops += top * vec3(i == 0 ? 1.0 : 0.0, i == 1 ? 1.0 : 0.0, i == 2 ? 1.0 : 0.0);
+    slope += top * side;
+  }
+#else
   for (int i = 0; i < COUNT(3); i++) {
     tops += getTopOf(float(i), w.x) * vec3(i == 0 ? 1.0 : 0.0, i == 1 ? 1.0 : 0.0, i == 2 ? 1.0 : 0.0);
   }
+#endif
   float farTop = tops.x;
   float nearTop = tops.y;
   float hillTop = tops.z;
@@ -2115,14 +2136,27 @@ vec4 getLand(vec2 w) {
   bool isMountain = !isSky && (w.y < nearTop || w.y < hillTop);
 
 #if PART == 0
-  if (!isSky) {
+  bool isProbe = u_probe.z > 0.0;
+  if (!isSky && !isProbe) {
     discard;
   }
-  vec3 sky = getSky(w, mood);
+  float riverWidth = getRiverHalfWidth(w);
+  vec2 skyNoise;
+  vec3 riverNoise;
+  getSkyNoise(w, isProbe ? 1.0 : riverWidth, skyNoise, riverNoise);
+  if (isProbe) {
+    // River map mode: each pixel reports the ribbon field's raw value (in
+    // two bytes) and the ribbon's half-width, on a grid round the orb, so
+    // extras.js can tell whether the orb is in a ribbon and which way it
+    // flows without asking the GPU every frame (getRiverProbe).
+    float v = clamp(riverNoise.x, 0.0, 0.99998);
+    return vec4(floor(v * 255.0) / 255.0, fract(v * 255.0), riverWidth / 400.0, 1.0);
+  }
+  vec3 sky = getSky(w, mood, skyNoise.x, skyNoise.y);
   sky = getSwirl(w, sky, index, mood);
   sky = getStars(w, sky);
   float alpha = ALPHA_SKY;
-  vec2 river = getRiver(w);
+  vec2 river = getRiver(riverNoise, riverWidth);
   if (river.x < 1.6) {
     sky = getRibbon(w, sky, river.x, mood);
     if (river.x < 1.0) {
@@ -2134,14 +2168,7 @@ vec4 getLand(vec2 w) {
   if (!isMountain) {
     discard;
   }
-  float top = nearTop;
-  vec3 range = vec3(u_ranges.y, 0.1, 1.0);   // the near range: height, haze, kind
-  if (w.y < nearTop) {
-    top = farTop;
-    range = vec3(u_ranges.x, 0.3, 0.0);
-  }
-  float slope = getSlopeOf(range.z, w.x) / 8.0;
-  return vec4(getMountain(w, top, slope, range.x, mood, sunX, range.y, range.z), 0.0);
+  return vec4(getMountain(w, range.x, slope / 8.0, range.y, mood, sunX, range.z, range.w), 0.0);
 #else
   bool isForest = !isSky && !isMountain;
   if (!isForest && (w.y >= hillTop || w.y <= hillTop - u_ranges.w * 3.5)) {
@@ -2159,24 +2186,17 @@ vec4 getLand(vec2 w) {
 }
 
 void main() {
-#if PART == 0
-  if (u_probe.z > 0.0) {
-    // River map mode: each pixel reports the ribbon field's raw value (in
-    // two bytes) and the ribbon's half-width, on a grid round the orb, so
-    // extras.js can tell whether the orb is in a ribbon and which way it
-    // flows without asking the GPU every frame (getRiverProbe).
-    vec2 q = u_probe.xy + floor(gl_FragCoord.xy) * u_probe.z;
-    float v = clamp(getRiverValue(q), 0.0, 0.99998);
-    float width = getRiverHalfWidth(q);
-    gl_FragColor = vec4(floor(v * 255.0) / 255.0, fract(v * 255.0), width / 400.0, 1.0);
-    return;
-  }
-#endif
   // Rows run top to bottom here, like the 2D canvas the main shader expects.
   vec2 w = u_world.xy + gl_FragCoord.xy * u_world.z;
   float shore = getShoreY(w.x);
   float depth = w.y - shore;
   vec2 seen = w;
+#if PART == 0
+  if (u_probe.z > 0.0) {   // river map mode (getLand)
+    seen = u_probe.xy + floor(gl_FragCoord.xy) * u_probe.z;
+    depth = 0.0;
+  }
+#endif
   if (depth > 0.0) {
     // On the lake: the point of the mountains and sky mirrored here.
     float ripple = sin(w.y / 9.0 + getLoopNoise(vec2(w.x / getLoopUnit(120.0), w.y / 40.0), getLoopCells(120.0)) * 6.0) * (2.0 + depth * 0.02);
@@ -2406,6 +2426,7 @@ function setTerrainRenderer(gl, programs) {
 const RIVER_MAP = {
   size: 160,               // pixels each way
   spacing: 32,             // landscape px between pixels (so ~5000 px across; wider spacing blurs the ribbons' edges)
+  wait: 25,                // ms between looks at whether the next map has arrived
   margin: 0.25,            // redraw once the orb is this share of the map from its edge
 };
 
@@ -2449,6 +2470,7 @@ function setRiverMap(x, y) {
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     riverMap.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
+    setTimeout(setRiverMapArrived, RIVER_MAP.wait);
   } else {
     const pixels = new Uint8Array(size * size * 4);
     gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -2458,9 +2480,15 @@ function setRiverMap(x, y) {
 }
 
 function setRiverMapArrived() {
-  // Picks up the map on its way, once it's there.
+  // Picks up the map on its way, once it's there. Runs between frames, on a
+  // timer: during one, the browser would wait for all of that frame's drawing
+  // first.
   const gl = swirlState.gl;
-  if (riverMap.fence === null || gl.getSyncParameter(riverMap.fence, gl.SYNC_STATUS) !== gl.SIGNALED) {
+  if (gl.isContextLost()) {
+    return;
+  }
+  if (gl.getSyncParameter(riverMap.fence, gl.SYNC_STATUS) !== gl.SIGNALED) {
+    setTimeout(setRiverMapArrived, RIVER_MAP.wait);
     return;
   }
   gl.deleteSync(riverMap.fence);
@@ -2517,7 +2545,6 @@ function getRiverProbe(pageX, pageY) {
   const step = 30;
   const x = (swirlState.origin.x + pageX) / BG.zoom;
   const y = (swirlState.origin.y + pageY) / BG.zoom;
-  setRiverMapArrived();
   const extent = (RIVER_MAP.size - 1) * RIVER_MAP.spacing;
   const edge = extent * RIVER_MAP.margin;
   if (!riverMap.ready || x < riverMap.x + edge || y < riverMap.y + edge || x > riverMap.x + extent - edge || y > riverMap.y + extent - edge) {

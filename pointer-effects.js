@@ -62,7 +62,7 @@ const SOFT_PASSES = [
 ];
 
 const pointerCanvas = document.querySelector(".pointer-effects");
-const pointerContext = pointerCanvas.getContext("2d");
+const pointerContext = getScreenContext(pointerCanvas);
 const accentRgbs = [];
 const trailPoints = [];
 const ripples = [];

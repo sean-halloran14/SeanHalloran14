@@ -130,7 +130,7 @@ function getTownItemIndex(icon) {
 
 function setTownPlaces() {
   // A place for each clearing whose item is in the list.
-  const before = document.querySelector(".sun-layer");
+  const before = document.querySelector(".sun-glow");
   for (const clearing of BG.clearings) {
     const settings = TOWN.places[clearing.place];
     const item = getTownItemIndex(clearing.place);
@@ -152,7 +152,7 @@ function setTownPlaces() {
       left: -clearing.halfWidth - 40,
       right: clearing.halfWidth + 40,
       canvas: canvas,
-      context: canvas.getContext("2d"),
+      context: getScreenContext(canvas),
       zoom: null,
       ratio: null,
       frontPines: null,
@@ -1436,7 +1436,9 @@ function setTownPrompt() {
     place = getPlaceAtOrb();
   }
   if (!place) {
-    townPrompt.hidden = true;
+    if (!townPrompt.hidden) {   // (only when it changes: this runs every frame)
+      townPrompt.hidden = true;
+    }
     townState.promptPlace = null;
     return;
   }

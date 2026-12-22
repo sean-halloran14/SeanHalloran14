@@ -67,6 +67,7 @@ const SUN = {
     turnEase: 10,          // how quickly it turns round (per s)
   },
   glowRadius: 4.5,         // warm halo size, as a multiple of coreRadius
+  drawnRadius: 4.5,        // how far out anything else is drawn (the rings), as a multiple of coreRadius
   glowStrength: 0.26,      // halo opacity (0-1)
   glide: 1.1,              // seconds for the orb to glide to a clicked spot
   followDistance: 90,      // moves smaller than this (flying) are followed at once, px
@@ -132,7 +133,8 @@ const SUN = {
 };
 
 const sunCanvas = document.querySelector(".sun-layer");
-const sunContext = sunCanvas.getContext("2d");
+const sunContext = getScreenContext(sunCanvas);
+const sunGlow = document.querySelector(".sun-glow");
 // Where the drawing functions draw. Usually the orb canvas; another file can point it
 // at a hidden planet's own little canvas while drawing that planet.
 let drawContext = sunContext;
@@ -158,6 +160,7 @@ const sunState = {
   facing: 1,               // which way the cartoon faces: 1 right, -1 left
   scale: 1,                // shrinks everything to fit the screen
   boxSize: 0,              // canvas size, px
+  breathing: 1,            // the orb's size as it swells and shrinks (setSunFrame)
   planetCount: 0,
   planetOrbits: [],        // each planet's random orbit shape
   planetTrails: [],        // each planet's recent positions (offsets from the orb)
@@ -179,12 +182,21 @@ const sunState = {
 
 // ---------- Helpers ----------
 
+const sunColours = {};   // "red, green, blue" of each colour used so far (looking them up is slow)
+
 function getSunColour(name, alpha) {
-  const hex = getComputedStyle(document.documentElement).getPropertyValue(name).trim().replace("#", "");
-  const red = parseInt(hex.slice(0, 2), 16);
-  const green = parseInt(hex.slice(2, 4), 16);
-  const blue = parseInt(hex.slice(4, 6), 16);
-  return "rgba(" + red + ", " + green + ", " + blue + ", " + alpha + ")";
+  if (!(name in sunColours)) {
+    const hex = getComputedStyle(document.documentElement).getPropertyValue(name).trim().replace("#", "");
+    const red = parseInt(hex.slice(0, 2), 16);
+    const green = parseInt(hex.slice(2, 4), 16);
+    const blue = parseInt(hex.slice(4, 6), 16);
+    const colour = red + ", " + green + ", " + blue;
+    if (hex === "") {
+      return "rgba(" + colour + ", " + alpha + ")";   // styles.css isn't here yet
+    }
+    sunColours[name] = colour;
+  }
+  return "rgba(" + sunColours[name] + ", " + alpha + ")";
 }
 
 function getSunSeconds() {
@@ -272,7 +284,13 @@ function setSunScale() {
   if (typeof BG !== "undefined") {
     sunState.scale = sunState.scale * BG.zoom;   // the page's zoom (background.js)
   }
-  const reach = Math.max(outer + 30, SUN.coreRadius * SUN.glowRadius);
+  // The canvas only needs to hold the cartoon and its rings when no planets
+  // orbit it (its glow is an element of its own: setOrbGlow). It's redrawn
+  // every frame, so a small one saves a lot.
+  let reach = SUN.coreRadius * SUN.drawnRadius;
+  if (SUN.showPlanets) {
+    reach = Math.max(outer + 30, reach);
+  }
   sunState.boxSize = Math.ceil(2 * reach * sunState.scale);
 
   const ratio = Math.min(2, window.devicePixelRatio || 1);   // sharper than 2x costs a lot on phones for little gain
@@ -357,8 +375,17 @@ function setSunShift(dx, dy) {
     sunState.motionX -= dx;
     sunState.motionY -= dy;
   }
+  setSunPlaced();
+}
+
+function setSunPlaced() {
+  // The canvas is a square box centred on the orb, and so is its glow, which
+  // is made once at full size and scaled.
   const half = sunState.boxSize / 2;
   sunCanvas.style.transform = "translate(" + (sunState.x - half) + "px, " + (sunState.y - half) + "px)";
+  const glowHalf = SUN.coreRadius * SUN.glowRadius;
+  sunGlow.style.transform = "translate(" + (sunState.x - glowHalf) + "px, " + (sunState.y - glowHalf) + "px)"
+    + " scale(" + sunState.scale * sunState.breathing + ")";
 }
 
 function setSunPosition(seconds) {
@@ -371,19 +398,32 @@ function setSunPosition(seconds) {
     sunState.x = sunState.fromX + (sunState.toX - sunState.fromX) * eased;
     sunState.y = sunState.fromY + (sunState.toY - sunState.fromY) * eased;
   }
-  // The canvas is a square box centred on the orb.
-  const half = sunState.boxSize / 2;
-  sunCanvas.style.transform = "translate(" + (sunState.x - half) + "px, " + (sunState.y - half) + "px)";
+  setSunPlaced();
 }
 
 // ---------- The orb ----------
 
-function setOrbGlow(centre, radius) {
-  const glow = drawContext.createRadialGradient(centre, centre, radius * 0.8, centre, centre, radius * SUN.glowRadius);
-  glow.addColorStop(0, getSunColour("--sun-glow", SUN.glowStrength));
-  glow.addColorStop(1, getSunColour("--sunset", 0));
-  drawContext.fillStyle = glow;
-  drawContext.fillRect(0, 0, sunState.boxSize, sunState.boxSize);
+function setOrbGlow() {
+  // The warm halo: an element under the canvas with a gradient that never
+  // changes, so nothing is painted as it moves and breathes (setSunPlaced).
+  const size = 2 * SUN.coreRadius * SUN.glowRadius;
+  sunGlow.style.width = size + "px";
+  sunGlow.style.height = size + "px";
+  // From the glow's colour to the sunset's while fading out. (In steps, as a
+  // plain two-colour CSS gradient mixes see-through colours differently.)
+  const inner = getSunColour("--sun-glow", 1).match(/\d+/g).map(Number);
+  const outer = getSunColour("--sunset", 1).match(/\d+/g).map(Number);
+  const stops = [];
+  for (let i = 0; i <= 10; i++) {
+    const along = i / 10;
+    const mixed = [0, 1, 2].map(function (c) {
+      return Math.round(inner[c] + (outer[c] - inner[c]) * along);
+    });
+    const from = SUN.coreRadius * 0.8;
+    const at = from + (size / 2 - from) * along;
+    stops.push("rgba(" + mixed.join(", ") + ", " + SUN.glowStrength * (1 - along) + ") " + at + "px");
+  }
+  sunGlow.style.background = "radial-gradient(circle at center, " + stops.join(", ") + ")";
 }
 
 function setBlobPath(cx, cy, radius, lumps, drift, seconds, seed, steps) {
@@ -2201,14 +2241,14 @@ function setSunFrame(seconds) {
   if (getActivePlanet() !== null) {
     breathing = breathing * 1.06;
   }
+  sunState.breathing = breathing;
   const radius = SUN.coreRadius * sunState.scale * breathing;
 
-  setOrbGlow(centre, radius);
   setPlanets(centre, seconds);
   setOrb(centre, radius, seconds);
   setLabelPosition();
 
-  if (seconds > SUN.hintTime) {
+  if (seconds > SUN.hintTime && !pageHint.classList.contains("is-gone")) {
     pageHint.classList.add("is-gone");
   }
 }
@@ -2262,6 +2302,7 @@ function setSunLayout() {
 
 setSolarSystem();
 setPlanetOrbits();
+setOrbGlow();
 setSunScale();
 setKeyboardHandlers();
 setSunMotion();
