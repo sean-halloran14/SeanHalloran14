@@ -112,6 +112,8 @@ body {
   top: 0;
   width: 100vw;
   height: 100vh;
+  /* A plain dawn sky, seen until the landscape is ready to draw over it. */
+  background: linear-gradient(#bfe9d6, #f3e3cf 45%, #f4bccb 62%, #8b6aa0 63%, #3b4180 85%, #0e2a24 86%);
 }
 .has-live-background .page { background: none; }
 

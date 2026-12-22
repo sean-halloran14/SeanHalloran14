@@ -84,6 +84,11 @@ names or data.
   and the breathing, melting warp; the sky sways and brightens like the northern lights (the
   `aurora...` settings) and glints drift over the water (`waterGlints`). Without WebGL a still
   tie-dye picture shows instead.
+  - Loading: the page shows at once over a plain sky (`styles.css`) while the graphics card gets the
+    shaders ready in the background (`setSwirlRendererStarted`). Windows' shader compiler copies every
+    function out at each place it's called and unrolls every loop, which once took over a minute. So the
+    landscape shader is compiled as three smaller programs (sky, mountains, forest: `PART`), its loops
+    use `COUNT(n)`, and big functions are called from one place only. Keep to that when changing it.
   - The page is only a window on the world: when the orb nears its edge, `flight.js` slides the
     world back underneath (`setBackgroundShift` and friends) and moves the view to match, and only the
     newly uncovered strip of landscape is drawn.

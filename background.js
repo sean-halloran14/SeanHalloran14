@@ -318,16 +318,17 @@ console.info("Background swirl layout: " + swirlSeed + " (pin it with BG.swirlSe
 
 // Everything the swirl animation needs between frames.
 const swirlState = {
+  pending: false,              // true while the graphics card gets the shaders ready
   ready: false,
   dayDrift: 0,                 // how far the day has drifted by itself (share of a day; BG.dayDrift)
   paintedDrift: 0,             // ...and how far it had when the landscape was last painted
   gl: null,
   program: null,
   texture: null,
-  terrainProgram: null,        // draws the landscape into a texture
+  terrainPrograms: [],         // draw the landscape into a texture: sky, mountains, forest, in that order
   copyProgram: null,           // copies the landscape across when the world shifts
   terrainTextures: [],         // [current landscape, spare]
-  terrainUniforms: {},         // its settings' locations (asking the graphics card each time is slow)
+  terrainUniforms: new Map(),  // each one's settings' locations (asking the graphics card each time is slow)
   unpaintedTiles: [],          // squares of the landscape not painted yet (off screen; setTerrainPainted)
   staleTiles: [],              // ...and ones to repaint as the day drifts
   framebuffer: null,
@@ -1142,7 +1143,7 @@ float getAuroraGlow(vec2 p) {
   // lower edge and long rays fading upward, and shimmers with vertical
   // streaks. Stepped into flat bands for the cartoon look. 0 = no curtain.
   float glow = 0.0;
-  for (int k = 0; k < 3; k++) {
+  for (int k = 0; k < COUNT(3); k++) {
     float fk = float(k);
     float within = mod(p.y - getCurtainSway(p, fk) + fk * u_auroraShape.w / 3.0, u_auroraShape.w);
     float edge = within - u_auroraShape.w * 0.72;
@@ -1193,7 +1194,7 @@ void main() {
 
   // Click waves: a ring-shaped wave moves out from each click, pushing the
   // picture in and out along the way, and fades as it spreads.
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < COUNT(4); i++) {
     vec4 ripple = u_ripples[i];
     float age = u_time - ripple.z;
     if (ripple.w <= 0.0 || age < 0.0 || age > u_rippleShape.w) {
@@ -1451,27 +1452,22 @@ float getHash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
-float getNoise(vec2 p) {
-  vec2 cell = floor(p);
-  vec2 f = fract(p);
+float getCornerNoise(float left, float right, float top, vec2 f) {
+  // Noise inside one cell from getHash at its corners (all four worked out
+  // together, which is quicker to run and to compile).
   vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = getHash(cell);
-  float b = getHash(cell + vec2(1.0, 0.0));
-  float c = getHash(cell + vec2(0.0, 1.0));
-  float d = getHash(cell + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  vec2 scale = vec2(127.1, 311.7);
+  vec4 corners = fract(sin(vec4(
+    dot(vec2(left, top), scale), dot(vec2(right, top), scale),
+    dot(vec2(left, top + 1.0), scale), dot(vec2(right, top + 1.0), scale)
+  )) * 43758.5453);
+  vec2 across = mix(corners.xz, corners.yw, u.x);
+  return mix(across.x, across.y, u.y);
 }
 
-float getFbm(vec2 p) {
-  // Layered noise: big shapes plus smaller and smaller detail (0 to 1).
-  float total = 0.0;
-  float amount = 0.5;
-  for (int i = 0; i < 4; i++) {
-    total += getNoise(p) * amount;
-    p = p * 2.03 + vec2(17.1, 9.3);
-    amount *= 0.5;
-  }
-  return total / 0.9375;
+float getNoise(vec2 p) {
+  vec2 cell = floor(p);
+  return getCornerNoise(cell.x, cell.x + 1.0, cell.y, fract(p));
 }
 
 // ---------- The loop ----------
@@ -1505,23 +1501,16 @@ vec2 getLoopPoint(vec2 w, float size) {
 float getLoopNoise(vec2 p, float cells) {
   // getNoise that repeats every 'cells' along x.
   vec2 cell = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float left = getWrapped(cell.x, cells);
-  float right = getWrapped(cell.x + 1.0, cells);
-  float a = getHash(vec2(left, cell.y));
-  float b = getHash(vec2(right, cell.y));
-  float c = getHash(vec2(left, cell.y + 1.0));
-  float d = getHash(vec2(right, cell.y + 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  return getCornerNoise(getWrapped(cell.x, cells), getWrapped(cell.x + 1.0, cells), cell.y, fract(p));
 }
 
 float getLoopFbm(vec2 p, float cells) {
-  // getFbm that repeats every 'cells' along x (each layer is exactly twice
+  // Layered noise: big shapes plus smaller and smaller detail (0 to 1). It
+  // repeats every 'cells' along x (each layer is exactly twice
   // as fine across, so it repeats too).
   float total = 0.0;
   float amount = 0.5;
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < COUNT(4); i++) {
     total += getLoopNoise(p, cells) * amount;
     p = vec2(p.x * 2.0, p.y * 2.03) + vec2(17.1, 9.3);
     cells *= 2.0;
@@ -1668,42 +1657,40 @@ vec3 getStars(vec2 w, vec3 colour) {
 
 // ---------- Sky ribbons (the currents) ----------
 
-vec2 getRiverField(vec2 w) {
+float getRiverValue(vec2 w) {
   // The ribbon field: ribbons run along evenly spaced levels of one smooth
   // field (u_riverSpacing apart), so they wind everywhere and, being levels
-  // of the same field, never cross. Returns the field value folded so the
-  // nearest ribbon sits at 0.5, and the ribbon's half-width there (both in
-  // field units). Ribbons taper away towards the ceiling, above the peaks.
-  float v = getLoopFbm(getLoopPoint(w, u_land.x) + u_seed + 13.0, getLoopCells(u_land.x));
-  float folded = 0.5 + (fract((v - 0.5) / u_riverSpacing + 0.5) - 0.5) * u_riverSpacing;
-  float width = u_land.y * (0.7 + 0.6 * getLoopNoise(getLoopPoint(w, 2200.0) + 5.0, getLoopCells(2200.0)));
-  width *= smoothstep(u_land.z, u_land.z - u_land.w, w.y);
-  return vec2(folded, width);
+  // of the same field, never cross.
+  return getLoopFbm(getLoopPoint(w, u_land.x) + u_seed + 13.0, getLoopCells(u_land.x));
 }
 
-float getRiverDistance(vec2 w) {
-  // How far from the middle of the nearest ribbon, in ribbon half-widths
+float getRiverHalfWidth(vec2 w) {
+  // A ribbon's half-width here, px. Ribbons taper away towards the ceiling,
+  // above the peaks.
+  float width = u_land.y * (0.7 + 0.6 * getLoopNoise(getLoopPoint(w, 2200.0) + 5.0, getLoopCells(2200.0)));
+  return width * smoothstep(u_land.z, u_land.z - u_land.w, w.y);
+}
+
+vec2 getRiver(vec2 w) {
+  // x: how far from the middle of the nearest ribbon, in ribbon half-widths
   // (below 1 = in the ribbon). The field's slope turns its value into px,
   // so every ribbon keeps a steady width wherever it goes.
-  vec2 river = getRiverField(w);
-  if (river.y < 0.001) {
-    return 100.0;
-  }
-  float v = getLoopFbm(getLoopPoint(w, u_land.x) + u_seed + 13.0, getLoopCells(u_land.x));
-  float right = getLoopFbm(getLoopPoint(w + vec2(6.0, 0.0), u_land.x) + u_seed + 13.0, getLoopCells(u_land.x));
-  float down = getLoopFbm(getLoopPoint(w + vec2(0.0, 6.0), u_land.x) + u_seed + 13.0, getLoopCells(u_land.x));
-  float slope = max(length(vec2(right - v, down - v)) / 6.0, 0.000001);
-  return abs(river.x - 0.5) / slope / river.y;
-}
-
-float getFlowAngle(vec2 w) {
-  // Which way the ribbon flows here, as 0-1 round the circle (along the
+  // y: which way the ribbon flows here, as 0-1 round the circle (along the
   // field's contour).
-  float v = getLoopFbm(getLoopPoint(w, u_land.x) + u_seed + 13.0, getLoopCells(u_land.x));
-  float right = getLoopFbm(getLoopPoint(w + vec2(8.0, 0.0), u_land.x) + u_seed + 13.0, getLoopCells(u_land.x));
-  float down = getLoopFbm(getLoopPoint(w + vec2(0.0, 8.0), u_land.x) + u_seed + 13.0, getLoopCells(u_land.x));
-  vec2 flow = vec2(-(down - v), right - v);
-  return atan(flow.y, flow.x) / 6.2831853 + 0.5;
+  float width = getRiverHalfWidth(w);
+  if (width < 0.001) {
+    return vec2(100.0, 0.0);
+  }
+  vec3 values = vec3(0.0);   // the field here, 6 px to the right and 6 px down
+  for (int i = 0; i < COUNT(3); i++) {
+    vec3 which = vec3(i == 0 ? 1.0 : 0.0, i == 1 ? 1.0 : 0.0, i == 2 ? 1.0 : 0.0);
+    values += which * getRiverValue(w + 6.0 * which.yz);
+  }
+  vec2 slopes = values.yz - values.x;
+  // Folded, so the nearest ribbon sits at 0.
+  float folded = (fract((values.x - 0.5) / u_riverSpacing + 0.5) - 0.5) * u_riverSpacing;
+  float slope = max(length(slopes) / 6.0, 0.000001);
+  return vec2(abs(folded) / slope / width, atan(slopes.x, -slopes.y) / 6.2831853 + 0.5);
 }
 
 vec3 getRibbon(vec2 w, vec3 colour, float riverDistance, vec3 mood) {
@@ -1747,7 +1734,7 @@ float getRidge(float x, float scale, float seed) {
   float amount = 0.5;
   float p = x / getLoopUnit(scale);
   float cells = getLoopCells(scale);
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < COUNT(5); i++) {
     float n = getLoopNoise(vec2(p, seed + float(i) * 7.3), cells);
     float ridge = 1.0 - abs(n * 2.0 - 1.0);
     total += ridge * ridge * amount;
@@ -1766,16 +1753,30 @@ float getRangeTop(float x, float base, float height, float scale, float seed, fl
   return base - height * (0.2 + 0.8 * ridge) * (1.0 - valleyDepth * valley);
 }
 
-float getFarTop(float x) {
-  return getRangeTop(x, u_layout.x + 20.0, u_ranges.x, 520.0, 11.0, 0.85, 0.6);
+float getTopOf(float kind, float x) {
+  // The skyline of a range: 0 = far mountains, 1 = near mountains, 2 = hills.
+  // (One call with the range's numbers picked first, not a call per range:
+  // every call is copied out in full when the shader is compiled.)
+  vec4 range = vec4(20.0, u_ranges.x, 520.0, 11.0);   // below the horizon, height, scale, seed
+  vec2 valley = vec2(0.85, 0.6);                      // depth, width
+  if (kind > 1.5) {
+    range = vec4(370.0, u_ranges.z, 420.0, 57.0);
+    valley = vec2(0.75, 1.3);
+  } else if (kind > 0.5) {
+    range = vec4(170.0, u_ranges.y, 360.0, 23.0);
+    valley = vec2(0.95, 0.9);
+  }
+  return getRangeTop(x, u_layout.x + range.x, range.y, range.z, range.w, valley.x, valley.y);
 }
 
-float getNearTop(float x) {
-  return getRangeTop(x, u_layout.x + 170.0, u_ranges.y, 360.0, 23.0, 0.95, 0.9);
-}
-
-float getHillTop(float x) {
-  return getRangeTop(x, u_layout.x + 370.0, u_ranges.z, 420.0, 57.0, 0.75, 1.3);
+float getSlopeOf(float kind, float x) {
+  // How much the skyline drops over the 8 px round x.
+  float slope = 0.0;
+  for (int i = 0; i < COUNT(2); i++) {
+    float side = i == 0 ? -1.0 : 1.0;
+    slope += side * getTopOf(kind, x + side * 4.0);
+  }
+  return slope;
 }
 
 float getIsSnow(vec2 w, float top, float height) {
@@ -1799,12 +1800,7 @@ float getIsLit(vec2 w, float top, float sunX, float rangeTopKind) {
   float depth = w.y - top;
   float lean = 0.6 + 0.35 * (getLoopNoise(vec2(w.x / getLoopUnit(300.0), depth / 300.0) + u_seed, getLoopCells(300.0)) - 0.5);
   float x = w.x - depth * lean;
-  float slope = 0.0;
-  if (rangeTopKind < 0.5) {
-    slope = getFarTop(x + 4.0) - getFarTop(x - 4.0);
-  } else {
-    slope = getNearTop(x + 4.0) - getNearTop(x - 4.0);
-  }
+  float slope = getSlopeOf(rangeTopKind, x);
   return step(0.0, sign(slope) * sign(sunX - x));
 }
 
@@ -1813,8 +1809,28 @@ vec3 getMountain(vec2 w, float top, float slope, float height, vec3 mood, float 
   // skyline and wherever snow meets rock or light meets shade, misty at its
   // foot and hazier the further away it is.
   float depth = w.y - top;
-  float snow = getIsSnow(w, top, height);
-  float lit = getIsLit(w, top, sunX, kind);
+  // Snow and light here, and whether either changes in the next pixel below
+  // or beside (that's where the ink lines go).
+  float nextPixel = u_world.z * 1.5;
+  float snow = 0.0;
+  float lit = 0.0;
+  float ink = 0.0;
+  for (int i = 0; i < COUNT(3); i++) {
+    vec2 point = w + vec2(i == 2 ? nextPixel : 0.0, i == 1 ? nextPixel : 0.0);
+    float pointSnow = getIsSnow(point, top, height);
+    float pointLit = getIsLit(point, top, sunX, kind);
+    if (i == 0) {
+      snow = pointSnow;
+      lit = pointLit;
+    } else {
+      if (pointSnow != snow) {
+        ink = 0.85;
+      }
+      if (pointLit != lit) {
+        ink = max(ink, 0.5);
+      }
+    }
+  }
   vec3 snowLit = getMoodColour(mood, mix(SNOW, GOLD, 0.3), SNOW_PINK, SNOW);
   vec3 snowShade = getMoodColour(mood, mix(MAGENTA, VIOLET, 0.55), mix(ROCK, GLOW, 0.35), mix(SNOW, GLOW, 0.35));
   vec3 rockLit = getMoodColour(mood, mix(ORANGE, VIOLET, 0.45), ROCK, mix(ROCK, SNOW, 0.3));
@@ -1832,16 +1848,6 @@ vec3 getMountain(vec2 w, float top, float slope, float height, vec3 mood, float 
   vec3 mist = getSkyBand(150.0, mood);
   colour = mix(colour, mist, smoothstep(height * 0.5, height * 1.2, depth) * 0.55);
 
-  float nextPixel = u_world.z * 1.5;
-  float ink = 0.0;
-  vec2 below = w + vec2(0.0, nextPixel);
-  vec2 beside = w + vec2(nextPixel, 0.0);
-  if (getIsSnow(below, top, height) != snow || getIsSnow(beside, top, height) != snow) {
-    ink = 0.85;
-  }
-  if (getIsLit(below, top, sunX, kind) != lit || getIsLit(beside, top, sunX, kind) != lit) {
-    ink = max(ink, 0.5);
-  }
   if (depth < 1.3 * u_world.z * sqrt(1.0 + slope * slope)) {
     ink = 1.0;
   }
@@ -1893,7 +1899,7 @@ float getIsInOneClearing(vec2 p, float ragged, vec4 clearing) {
 
 float getIsInClearing(vec2 p, float ragged) {
   // 1 inside any of the places' clearings.
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < COUNT(3); i++) {
     if (getIsInOneClearing(p, ragged, u_clearings[i]) > 0.5) {
       return 1.0;
     }
@@ -1904,7 +1910,7 @@ float getIsInClearing(vec2 p, float ragged) {
 float getIsInFrontOfPlace(float x, float base) {
   // 1 for a tree standing just in front of a place's building (town.js
   // paints those over the building).
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < COUNT(3); i++) {
     vec4 clearing = u_clearings[i];
     vec4 front = u_clearingFronts[i];
     if (clearing.z > 0.0 && getClearingAcross(x, clearing) < front.x && base > clearing.y && base < clearing.y + front.y) {
@@ -1931,12 +1937,12 @@ vec4 getTrees(vec2 w, float hillTop, float sunX, vec3 mood) {
   float frontBase = -1.0e9;
   vec3 lightTint = getMoodColour(mood, mix(PINE_LIGHT, ORANGE, 0.35), mix(PINE_LIGHT, GLOW, 0.4), mix(PINE_LIGHT, PASTEL_MINT, 0.4));
   vec3 haze = getSkyBand(200.0, mood);
-  for (int r = 0; r < 5; r++) {
+  for (int r = 0; r < COUNT(5); r++) {
     float row = firstRow + float(r);
     if (row < 0.0) {
       continue;
     }
-    for (int c = -1; c <= 1; c++) {
+    for (int c = -1; c < COUNT(2); c++) {
       vec2 id = vec2(cellX + float(c), row);
       vec2 tag = vec2(getWrapped(id.x, treeCells), row);   // repeats each loop
       float x = (id.x + 0.15 + 0.7 * getHash(tag + vec2(1.3, 0.0))) * spacing;
@@ -1997,7 +2003,7 @@ vec4 getBoulders(vec2 w, float sunX, vec3 mood) {
   float hit = 0.0;
   float front = -1.0e9;
   vec3 lit = getMoodColour(mood, mix(ROCK, MAGENTA, 0.3), mix(ROCK, GLOW, 0.2), mix(ROCK, PASTEL_PINK, 0.35));
-  for (int c = -1; c <= 1; c++) {
+  for (int c = -1; c < COUNT(2); c++) {
     float id = cellX + float(c);
     float tag = getWrapped(id, boulderCells);   // repeats each loop
     if (getHash(vec2(tag, 4.4)) > 0.75) {
@@ -2029,7 +2035,7 @@ vec4 getBoulders(vec2 w, float sunX, vec3 mood) {
   return vec4(colour, hit);
 }
 
-vec4 getForest(vec2 w, float hillTop, float sunX, vec3 mood) {
+vec4 getForest(vec2 w, float hillTop, float sunX, vec3 mood, vec4 trees) {
   // Below the hilltops: forest floor, the river, trees, then shore boulders
   // and a few glinting reeds.
   vec3 colour = mix(PINE, ROCK_DARK, 0.45 + 0.25 * getLoopNoise(getLoopPoint(w, 60.0), getLoopCells(60.0)));
@@ -2062,7 +2068,6 @@ vec4 getForest(vec2 w, float hillTop, float sunX, vec3 mood) {
   if (abs(w.y - hillTop) < 1.3 * u_world.z) {
     colour = INK;
   }
-  vec4 trees = getTrees(w, hillTop, sunX, mood);
   if (trees.a > 0.5) {
     colour = trees.rgb;
     alpha = 0.0;
@@ -2086,72 +2091,104 @@ vec4 getForest(vec2 w, float hillTop, float sunX, vec3 mood) {
 // ---------- Putting it together ----------
 
 vec4 getLand(vec2 w) {
-  // Everything above the lake: sky, mountains, hills and forest.
+  // Everything above the lake. This shader is compiled three times, for the
+  // sky (PART 0), the mountains (1) and the hills and forest (2), and each
+  // leaves alone what isn't its own: three small programs are ready much
+  // sooner than one big one. The forest is drawn last, as its front row
+  // stands up past the hilltops, in front of the mountains (or the sky).
   float index = getSceneIndex(w.x);
   float sunX = getSunX(index);
   vec3 mood = getMood(w.x);
-  // The front row of the forest stands up past the hilltops: their tops
-  // are drawn over the mountains (or the sky) behind, not cut off by them.
-  float hillTop = getHillTop(w.x);
-  if (w.y < hillTop && w.y > hillTop - u_ranges.w * 3.5) {
-    vec4 treeTops = getTrees(w, hillTop, sunX, mood);
-    if (treeTops.a > 0.5) {
-      return vec4(treeTops.rgb, 0.0);
+  // The skylines: far mountains, near mountains, hills. (Everything here is
+  // called from one place only, in a loop if need be: every call is copied
+  // out in full when the shader is compiled.)
+  vec3 tops = vec3(0.0);
+  for (int i = 0; i < COUNT(3); i++) {
+    tops += getTopOf(float(i), w.x) * vec3(i == 0 ? 1.0 : 0.0, i == 1 ? 1.0 : 0.0, i == 2 ? 1.0 : 0.0);
+  }
+  float farTop = tops.x;
+  float nearTop = tops.y;
+  float hillTop = tops.z;
+  bool isSky = w.y < farTop;
+  bool isMountain = !isSky && (w.y < nearTop || w.y < hillTop);
+
+#if PART == 0
+  if (!isSky) {
+    discard;
+  }
+  vec3 sky = getSky(w, mood);
+  sky = getSwirl(w, sky, index, mood);
+  sky = getStars(w, sky);
+  float alpha = ALPHA_SKY;
+  vec2 river = getRiver(w);
+  if (river.x < 1.6) {
+    sky = getRibbon(w, sky, river.x, mood);
+    if (river.x < 1.0) {
+      alpha = 0.2 + 0.5 * river.y;
     }
   }
-  float farTop = getFarTop(w.x);
-  if (w.y < farTop) {
-    vec3 sky = getSky(w, mood);
-    sky = getSwirl(w, sky, index, mood);
-    sky = getStars(w, sky);
-    float alpha = ALPHA_SKY;
-    float riverDistance = getRiverDistance(w);
-    if (riverDistance < 1.6) {
-      sky = getRibbon(w, sky, riverDistance, mood);
-      if (riverDistance < 1.0) {
-        alpha = 0.2 + 0.5 * getFlowAngle(w);
-      }
-    }
-    return vec4(sky, alpha);
+  return vec4(sky, alpha);
+#elif PART == 1
+  if (!isMountain) {
+    discard;
   }
-  float nearTop = getNearTop(w.x);
+  float top = nearTop;
+  vec3 range = vec3(u_ranges.y, 0.1, 1.0);   // the near range: height, haze, kind
   if (w.y < nearTop) {
-    float slope = (getFarTop(w.x + 4.0) - getFarTop(w.x - 4.0)) / 8.0;
-    return vec4(getMountain(w, farTop, slope, u_ranges.x, mood, sunX, 0.3, 0.0), 0.0);
+    top = farTop;
+    range = vec3(u_ranges.x, 0.3, 0.0);
   }
-  if (w.y < hillTop) {
-    float slope = (getNearTop(w.x + 4.0) - getNearTop(w.x - 4.0)) / 8.0;
-    return vec4(getMountain(w, nearTop, slope, u_ranges.y, mood, sunX, 0.1, 1.0), 0.0);
+  float slope = getSlopeOf(range.z, w.x) / 8.0;
+  return vec4(getMountain(w, top, slope, range.x, mood, sunX, range.y, range.z), 0.0);
+#else
+  bool isForest = !isSky && !isMountain;
+  if (!isForest && (w.y >= hillTop || w.y <= hillTop - u_ranges.w * 3.5)) {
+    discard;
   }
-  return getForest(w, hillTop, sunX, mood);
+  vec4 trees = getTrees(w, hillTop, sunX, mood);
+  if (!isForest) {
+    if (trees.a < 0.5) {
+      discard;
+    }
+    return vec4(trees.rgb, 0.0);
+  }
+  return getForest(w, hillTop, sunX, mood, trees);
+#endif
 }
 
 void main() {
+#if PART == 0
   if (u_probe.z > 0.0) {
     // River map mode: each pixel reports the ribbon field's raw value (in
     // two bytes) and the ribbon's half-width, on a grid round the orb, so
     // extras.js can tell whether the orb is in a ribbon and which way it
     // flows without asking the GPU every frame (getRiverProbe).
     vec2 q = u_probe.xy + floor(gl_FragCoord.xy) * u_probe.z;
-    float v = clamp(getLoopFbm(getLoopPoint(q, u_land.x) + u_seed + 13.0, getLoopCells(u_land.x)), 0.0, 0.99998);
-    float width = getRiverField(q).y;
+    float v = clamp(getRiverValue(q), 0.0, 0.99998);
+    float width = getRiverHalfWidth(q);
     gl_FragColor = vec4(floor(v * 255.0) / 255.0, fract(v * 255.0), width / 400.0, 1.0);
     return;
   }
+#endif
   // Rows run top to bottom here, like the 2D canvas the main shader expects.
   vec2 w = u_world.xy + gl_FragCoord.xy * u_world.z;
   float shore = getShoreY(w.x);
-  if (w.y <= shore) {
-    gl_FragColor = getLand(w);
+  float depth = w.y - shore;
+  vec2 seen = w;
+  if (depth > 0.0) {
+    // On the lake: the point of the mountains and sky mirrored here.
+    float ripple = sin(w.y / 9.0 + getLoopNoise(vec2(w.x / getLoopUnit(120.0), w.y / 40.0), getLoopCells(120.0)) * 6.0) * (2.0 + depth * 0.02);
+    seen = vec2(w.x + ripple, u_layout.x + 150.0 - depth);
+  }
+  vec4 land = getLand(seen);
+  if (depth <= 0.0) {
+    gl_FragColor = land;
     return;
   }
   // The lake: a rippled, darker mirror of the mountains and sky (painted
   // reflections skip the forest), with light lines on the water and an
   // inked shoreline.
-  float depth = w.y - shore;
-  float ripple = sin(w.y / 9.0 + getLoopNoise(vec2(w.x / getLoopUnit(120.0), w.y / 40.0), getLoopCells(120.0)) * 6.0) * (2.0 + depth * 0.02);
-  vec2 mirrored = vec2(w.x + ripple, u_layout.x + 150.0 - depth);
-  vec3 colour = getLand(mirrored).rgb;
+  vec3 colour = land.rgb;
   colour = mix(colour * 0.8, INDIGO, 0.15 + smoothstep(0.0, 3000.0, depth) * 0.3);
   float line = fract(w.y / 16.0 + getLoopNoise(vec2(w.x / getLoopUnit(260.0), w.y / 50.0), getLoopCells(260.0)) * 1.5);
   if (line < 0.1) {
@@ -2190,38 +2227,106 @@ void main() {
 }
 `;
 
-function getCompiledShader(gl, type, source) {
-  const shader = gl.createShader(type);
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    console.warn("Background shader failed:", gl.getShaderInfoLog(shader));
-    return null;
+// The shaders are written for WebGL 1. With WebGL 2 they're translated, so
+// their loops can run to a count the compiler can't know (u_zero is always
+// 0). Otherwise Windows' compiler writes out every turn of every loop, loops
+// inside loops too, and takes a minute or more over the landscape.
+function getShaderSource(gl, type, source) {
+  if (typeof gl.fenceSync !== "function") {
+    return "#define COUNT(n) n\n" + source;
   }
-  return shader;
+  let head = "#version 300 es\n#define COUNT(n) (n + u_zero)\nuniform highp int u_zero;\n";
+  if (type === gl.FRAGMENT_SHADER) {
+    head += "out highp vec4 pixelColour;\n";
+  }
+  return head + source
+    .replace(/\battribute\b/g, "in")
+    .replace(/\btexture2D\b/g, "texture")
+    .replace(/\bgl_FragColor\b/g, "pixelColour");
 }
 
-function setSwirlRenderer() {
-  // Prepares WebGL once. Leaves swirlState.gl as null if it isn't available.
+function getStartedProgram(gl, fragmentSource) {
+  // Asks for a program without waiting for it: they're compiled side by side
+  // in the background (getIsProgramDone, getIsProgramGood).
+  const program = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, SWIRL_VERTEX_SHADER], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, getShaderSource(gl, type, source));
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+  }
+  gl.bindAttribLocation(program, 0, "a_position");
+  gl.linkProgram(program);
+  return program;
+}
+
+function getIsProgramGood(gl, program) {
+  // (Waits for the program if it isn't finished.)
+  if (gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    return true;
+  }
+  const logs = [gl.getProgramInfoLog(program)];
+  for (const shader of gl.getAttachedShaders(program) || []) {
+    logs.push(gl.getShaderInfoLog(shader));
+  }
+  console.warn("Background shader failed:", logs.join("\n"));
+  return false;
+}
+
+function setSwirlRendererStarted() {
+  // Starts preparing WebGL. The rest of the page shows and works meanwhile
+  // (over the plain sky in styles.css); the landscape appears once it's ready.
   const settings = { premultipliedAlpha: true, alpha: true };
   const gl = swirlCanvas.getContext("webgl2", settings) || swirlCanvas.getContext("webgl", settings);
   if (!gl) {
     return;
   }
-  const vertexShader = getCompiledShader(gl, gl.VERTEX_SHADER, SWIRL_VERTEX_SHADER);
-  const fragmentShader = getCompiledShader(gl, gl.FRAGMENT_SHADER, SWIRL_FRAGMENT_SHADER);
-  if (!vertexShader || !fragmentShader) {
-    return;
+  swirlState.pending = true;
+  // The live layer paints the background too, so the still copy is hidden.
+  document.body.classList.add("has-live-background");
+  // The live picture stays put on the screen, behind the page, and draws the
+  // world where the view is (styles.css). If it moved with the page, its
+  // place and its contents would have to change in the very same frame when
+  // the world slides back (setBackgroundShift), or the landscape would jump.
+  backgroundPage.before(swirlCanvas);
+
+  const programs = {
+    swirl: getStartedProgram(gl, SWIRL_FRAGMENT_SHADER),
+    sky: getStartedProgram(gl, "#define PART 0\n" + TERRAIN_FRAGMENT_SHADER),
+    mountains: getStartedProgram(gl, "#define PART 1\n" + TERRAIN_FRAGMENT_SHADER),
+    forest: getStartedProgram(gl, "#define PART 2\n" + TERRAIN_FRAGMENT_SHADER),
+    copy: getStartedProgram(gl, COPY_FRAGMENT_SHADER),
+    screen: getStartedProgram(gl, SCREEN_FRAGMENT_SHADER),
+  };
+  const parallel = gl.getExtension("KHR_parallel_shader_compile");
+  const setCheckedForPrograms = function () {
+    if (parallel && !gl.isContextLost()) {
+      for (const program of Object.values(programs)) {
+        if (!gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
+          setTimeout(setCheckedForPrograms, 30);
+          return;
+        }
+      }
+    }
+    swirlState.pending = false;
+    setSwirlRenderer(gl, programs);
+    if (!swirlState.gl) {
+      document.body.classList.remove("has-live-background");
+    }
+    setPageBackground();
+  };
+  // (Without the extension the check itself waits, so let the page show first.)
+  setTimeout(setCheckedForPrograms, 60);
+}
+
+function setSwirlRenderer(gl, programs) {
+  // Finishes preparing WebGL. Leaves swirlState.gl as null if it can't be used.
+  for (const program of Object.values(programs)) {
+    if (!getIsProgramGood(gl, program)) {
+      return;
+    }
   }
-  const program = gl.createProgram();
-  gl.attachShader(program, vertexShader);
-  gl.attachShader(program, fragmentShader);
-  gl.bindAttribLocation(program, 0, "a_position");
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.warn("Background shader failed to link:", gl.getProgramInfoLog(program));
-    return;
-  }
+  const program = programs.swirl;
   gl.useProgram(program);
 
   // One triangle that covers the whole canvas.
@@ -2252,42 +2357,15 @@ function setSwirlRenderer() {
   }
 
   swirlState.program = program;
-  if (!setTerrainRenderer(gl)) {
-    return;
-  }
+  setTerrainRenderer(gl, programs);
   gl.useProgram(program);
   swirlState.gl = gl;
   swirlState.texture = texture;
-  // The live layer now paints the background too, so the still copy is hidden.
-  document.body.classList.add("has-live-background");
-  // The live picture stays put on the screen, behind the page, and draws the
-  // world where the view is (styles.css). If it moved with the page, its
-  // place and its contents would have to change in the very same frame when
-  // the world slides back (setBackgroundShift), or the landscape would jump.
-  backgroundPage.before(swirlCanvas);
 }
 
 // ---------- The landscape (WebGL) ----------
 // Drawn once into a texture (u_base), then only the strip that scrolls into
 // view is drawn when the world shifts: the rest is copied across.
-
-function getLinkedProgram(gl, fragmentSource) {
-  const vertexShader = getCompiledShader(gl, gl.VERTEX_SHADER, SWIRL_VERTEX_SHADER);
-  const fragmentShader = getCompiledShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
-  if (!vertexShader || !fragmentShader) {
-    return null;
-  }
-  const program = gl.createProgram();
-  gl.attachShader(program, vertexShader);
-  gl.attachShader(program, fragmentShader);
-  gl.bindAttribLocation(program, 0, "a_position");
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.warn("Background shader failed to link:", gl.getProgramInfoLog(program));
-    return null;
-  }
-  return program;
-}
 
 function getTerrainTexture(gl) {
   const texture = gl.createTexture();
@@ -2299,28 +2377,22 @@ function getTerrainTexture(gl) {
   return texture;
 }
 
-function setTerrainRenderer(gl) {
+function setTerrainRenderer(gl, programs) {
   // The landscape program, the copy program, two textures to swap between
   // and a framebuffer to draw into them.
-  const terrain = getLinkedProgram(gl, TERRAIN_FRAGMENT_SHADER);
-  const copy = getLinkedProgram(gl, COPY_FRAGMENT_SHADER);
-  const screen = getLinkedProgram(gl, SCREEN_FRAGMENT_SHADER);
-  if (!terrain || !copy || !screen) {
-    return false;
-  }
+  const screen = programs.screen;
   swirlState.screenProgram = screen;
   for (const name of ["u_picture", "u_corner", "u_pixel"]) {
     swirlState.screenUniforms[name] = gl.getUniformLocation(screen, name);
   }
   swirlState.composeTexture = getTerrainTexture(gl);
-  swirlState.terrainProgram = terrain;
-  swirlState.copyProgram = copy;
+  swirlState.terrainPrograms = [programs.sky, programs.mountains, programs.forest];
+  swirlState.copyProgram = programs.copy;
   swirlState.terrainTextures = [getTerrainTexture(gl), getTerrainTexture(gl)];
   swirlState.framebuffer = gl.createFramebuffer();
   // A small target for the river map round the orb (getRiverProbe).
   swirlState.probeTexture = getTerrainTexture(gl);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, RIVER_MAP.size, RIVER_MAP.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-  return true;
 }
 
 // The river field is read back from the GPU as a small map round the orb,
@@ -2357,13 +2429,14 @@ function setRiverMap(x, y) {
   const half = (size - 1) / 2 * RIVER_MAP.spacing;
   riverMap.nextX = Math.round(x - half);
   riverMap.nextY = Math.round(y - half);
-  gl.useProgram(swirlState.terrainProgram);
-  gl.uniform3f(getTerrainUniform("u_probe"), riverMap.nextX, riverMap.nextY, RIVER_MAP.spacing);
+  const program = swirlState.terrainPrograms[0];
+  gl.useProgram(program);
+  gl.uniform3f(getTerrainUniform(program, "u_probe"), riverMap.nextX, riverMap.nextY, RIVER_MAP.spacing);
   gl.bindFramebuffer(gl.FRAMEBUFFER, swirlState.framebuffer);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, swirlState.probeTexture, 0);
   gl.viewport(0, 0, size, size);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
-  gl.uniform3f(getTerrainUniform("u_probe"), 0, 0, 0);
+  gl.uniform3f(getTerrainUniform(program, "u_probe"), 0, 0, 0);
   if (typeof gl.fenceSync === "function") {
     if (riverMap.buffer === null) {
       riverMap.buffer = gl.createBuffer();
@@ -2497,17 +2570,19 @@ function setWorldOriginStart() {
   }
 }
 
-function getTerrainUniform(name) {
-  const known = swirlState.terrainUniforms;
+function getTerrainUniform(program, name) {
+  if (!swirlState.terrainUniforms.has(program)) {
+    swirlState.terrainUniforms.set(program, {});
+  }
+  const known = swirlState.terrainUniforms.get(program);
   if (!(name in known)) {
-    known[name] = swirlState.gl.getUniformLocation(swirlState.terrainProgram, name);
+    known[name] = swirlState.gl.getUniformLocation(program, name);
   }
   return known[name];
 }
 
-function setTerrainUniforms() {
+function setTerrainUniforms(program) {
   const gl = swirlState.gl;
-  const program = swirlState.terrainProgram;
   gl.useProgram(program);
   const colours = [];
   for (const hex of BG.paintColours) {
@@ -2515,12 +2590,12 @@ function setTerrainUniforms() {
       colours.push(value / 255);
     }
   }
-  gl.uniform3fv(getTerrainUniform("u_paint"), new Float32Array(colours));
-  gl.uniform1f(getTerrainUniform("u_seed"), (swirlSeed % 89) * 1.37);
-  gl.uniform4f(getTerrainUniform("u_land"), BG.riverSize, BG.riverWidth, BG.ribbonCeiling, BG.ribbonFade);
-  gl.uniform1f(getTerrainUniform("u_riverSpacing"), BG.riverSpacing);
-  gl.uniform3f(getTerrainUniform("u_day"), BG.dayWidth, BG.dayStart + swirlState.paintedDrift, BG.dayShare);
-  gl.uniform1f(getTerrainUniform("u_loop"), BG.dayWidth);
+  gl.uniform3fv(getTerrainUniform(program, "u_paint"), new Float32Array(colours));
+  gl.uniform1f(getTerrainUniform(program, "u_seed"), (swirlSeed % 89) * 1.37);
+  gl.uniform4f(getTerrainUniform(program, "u_land"), BG.riverSize, BG.riverWidth, BG.ribbonCeiling, BG.ribbonFade);
+  gl.uniform1f(getTerrainUniform(program, "u_riverSpacing"), BG.riverSpacing);
+  gl.uniform3f(getTerrainUniform(program, "u_day"), BG.dayWidth, BG.dayStart + swirlState.paintedDrift, BG.dayShare);
+  gl.uniform1f(getTerrainUniform(program, "u_loop"), BG.dayWidth);
   const clearings = [];
   const fronts = [];
   for (let i = 0; i < 3; i++) {
@@ -2533,14 +2608,14 @@ function setTerrainUniforms() {
       fronts.push(0, 0, 0, 0);
     }
   }
-  gl.uniform4fv(getTerrainUniform("u_clearings"), new Float32Array(clearings));
-  gl.uniform4fv(getTerrainUniform("u_clearingFronts"), new Float32Array(fronts));
-  gl.uniform4f(getTerrainUniform("u_layout"), BG.horizon, BG.shoreLevel, BG.sceneWidth, BG.valleyWidth);
-  gl.uniform4f(getTerrainUniform("u_ranges"), BG.farHeight, BG.midHeight, BG.hillHeight, BG.treeSpacing);
+  gl.uniform4fv(getTerrainUniform(program, "u_clearings"), new Float32Array(clearings));
+  gl.uniform4fv(getTerrainUniform(program, "u_clearingFronts"), new Float32Array(fronts));
+  gl.uniform4f(getTerrainUniform(program, "u_layout"), BG.horizon, BG.shoreLevel, BG.sceneWidth, BG.valleyWidth);
+  gl.uniform4f(getTerrainUniform(program, "u_ranges"), BG.farHeight, BG.midHeight, BG.hillHeight, BG.treeSpacing);
   // The landscape is measured in its own px: world px divided by the zoom,
   // so zooming out shows more of it.
   gl.uniform3f(
-    getTerrainUniform("u_world"),
+    getTerrainUniform(program, "u_world"),
     (swirlState.origin.x - BG.margin) / BG.zoom,
     (swirlState.origin.y - BG.margin) / BG.zoom,
     1 / (BG.swirlResolution * BG.zoom)
@@ -2646,13 +2721,15 @@ function setTerrainPainted(newTiles, oldTiles) {
     return;
   }
   const gl = swirlState.gl;
-  setTerrainUniforms();
   setTerrainTarget(swirlState.terrainTextures[0]);
-  gl.useProgram(swirlState.terrainProgram);
   gl.enable(gl.SCISSOR_TEST);
-  for (const tile of painting) {
-    gl.scissor(tile.x, tile.y, tile.width, tile.height);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  for (const program of swirlState.terrainPrograms) {
+    setTerrainUniforms(program);
+    gl.useProgram(program);
+    for (const tile of painting) {
+      gl.scissor(tile.x, tile.y, tile.width, tile.height);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
   }
   setTerrainDone();
 }
@@ -2985,6 +3062,9 @@ function setSwirlFrame(seconds) {
     setSwirlSource(seconds);
     // No WebGL: show a still, CPU-warped version instead.
     const context = swirlCanvas.getContext("2d");
+    if (!context) {
+      return;   // WebGL started on this canvas but couldn't be used
+    }
     context.clearRect(0, 0, swirlCanvas.width, swirlCanvas.height);
     context.drawImage(swirlState.sourceCanvas, 0, 0);
     setWarp(context, getWarpMap(swirlCanvas.width, swirlCanvas.height, BG.swirlResolution), false);
@@ -3217,6 +3297,11 @@ function setPageBackground() {
   }
 
   setWorldOriginStart();
+  if (swirlState.pending) {
+    // Still getting the landscape ready: this runs again when it is.
+    setCentreFromPage(pageBox.width, pageBox.height);
+    return;
+  }
 
   // Without WebGL there's no landscape: the base canvas shows a still
   // tie-dye picture instead (gradient and blobs, warped once).
@@ -3289,7 +3374,7 @@ function setPageBackgroundSoon() {
 if (new URLSearchParams(window.location.search).get("lite") === "1") {
   setLiteSettings();
 }
-setSwirlRenderer();
+setSwirlRendererStarted();
 setPageBackgroundSoon();
 window.addEventListener("load", setPageBackgroundSoon);
 reducedMotion.addEventListener("change", setSwirlMotion);
