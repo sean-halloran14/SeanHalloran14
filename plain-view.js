@@ -13,6 +13,7 @@ const plainButton = document.querySelector(".plain-button");
 function setPlainView(plain) {
   document.documentElement.classList.toggle("is-plain", plain);
   if (plain) {
+    document.querySelector(".page").style.transform = "";   // an ordinary page (flight.js moves it again after)
     plainButton.textContent = "Back to the projects";
     window.scrollTo(0, 0);
     history.replaceState(null, "", "#work");
@@ -20,6 +21,7 @@ function setPlainView(plain) {
       setPanelHidden();
     }
   } else {
+    window.scrollTo(0, 0);
     plainButton.textContent = "Just show me the work";
     history.replaceState(null, "", window.location.pathname + window.location.search);
     if (typeof setCameraOnOrb === "function") {

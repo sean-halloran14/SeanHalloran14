@@ -66,7 +66,8 @@ body {
 
 /* ---------- The world ----------
    A page a few screens big (the --world-* sizes): a window on the endless
-   world. flight.js scrolls it to follow the orb and slides the world back
+   world. flight.js slides it (a transform: scrolling rounds to whole px,
+   which shook the orb) to follow the orb and slides the world back
    under it near the edges; background.js draws the landscape, sun.js the orb
    and planets. */
 :root {
@@ -74,7 +75,10 @@ body {
   --world-height: 240vh;
 }
 .page {
-  position: relative;
+  position: fixed;
+  left: 0;
+  top: 0;
+  will-change: transform;
   width: var(--world-width);
   height: var(--world-height);
   overflow: hidden;
@@ -287,7 +291,7 @@ body {
 .plain-intro { display: none; }
 html.is-plain { overflow: auto; }
 html.is-plain body { touch-action: auto; background: #0d1a26; }
-.is-plain .page { width: auto; height: auto; overflow: visible; background: none; }
+.is-plain .page { position: relative; will-change: auto; width: auto; height: auto; overflow: visible; background: none; }
 .is-plain .page-bg,
 .is-plain .sun-layer,
 .is-plain .town-layer,

@@ -85,7 +85,7 @@ names or data.
   `aurora...` settings) and glints drift over the water (`waterGlints`). Without WebGL a still
   tie-dye picture shows instead.
   - The page is only a window on the world: when the orb nears its edge, `flight.js` slides the
-    world back underneath (`setBackgroundShift` and friends) and scrolls to match, and only the
+    world back underneath (`setBackgroundShift` and friends) and moves the view to match, and only the
     newly uncovered strip of landscape is drawn.
   - Soft glowing rays stream out of the orb (the `ray...` settings). Expanding rings and the swirl
     round the orb are switched off (`ringStrength: 0`, `vortexSpin: 0`); raise them to bring them back.

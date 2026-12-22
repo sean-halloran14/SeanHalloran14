@@ -1423,7 +1423,16 @@ function setTownPrompt() {
     townPrompt.classList.add("is-popping");
     townState.promptPlace = place;
   }
-  const box = getTownBuildingBox(place);
+  setTownPromptPosition();
+}
+
+function setTownPromptPosition() {
+  // Keeps the invitation just above its building (also called by flight.js
+  // each time the view moves).
+  if (!townState.promptPlace) {
+    return;
+  }
+  const box = getTownBuildingBox(townState.promptPlace);
   const x = Math.min(window.innerWidth - 130, Math.max(130, (box.left + box.right) / 2));
   townPrompt.style.left = x + "px";
   townPrompt.style.top = Math.max(110, box.top - 12) + "px";

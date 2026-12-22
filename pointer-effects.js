@@ -116,8 +116,8 @@ function setPointerShift(dx, dy) {
 
 function setTrailPoint(event) {
   const now = performance.now();
-  const x = event.clientX + window.scrollX;
-  const y = event.clientY + window.scrollY;
+  const x = event.clientX + getViewPoint().x;
+  const y = event.clientY + getViewPoint().y;
   const last = trailPoints[trailPoints.length - 1];
   let along = 0;
 
@@ -148,8 +148,8 @@ function getDriftedPoint(point, now) {
   const amount = TRAIL.drift * age;
   const flow = seconds * TRAIL.driftSpeed;
   return {
-    x: point.x - window.scrollX + amount * Math.sin(point.y * TRAIL.driftScale + flow + 1.3),
-    y: point.y - window.scrollY + amount * Math.cos(point.x * TRAIL.driftScale * 1.1 - flow * 0.9),
+    x: point.x - getViewPoint().x + amount * Math.sin(point.y * TRAIL.driftScale + flow + 1.3),
+    y: point.y - getViewPoint().y + amount * Math.cos(point.x * TRAIL.driftScale * 1.1 - flow * 0.9),
   };
 }
 
@@ -248,8 +248,8 @@ function setRipple(event) {
     spin = -1;
   }
   ripples.push({
-    x: event.clientX + window.scrollX,
-    y: event.clientY + window.scrollY,
+    x: event.clientX + getViewPoint().x,
+    y: event.clientY + getViewPoint().y,
     time: performance.now(),
     colour: accentRgbs[colourIndex],
     spin: spin,
@@ -279,8 +279,8 @@ function getArmPoint(ripple, arm, reach, size, seconds) {
     + ripple.spin * (twist + RIPPLE.turn * seconds);
   const r = size * reach;
   return {
-    x: ripple.x - window.scrollX + Math.cos(angle) * r,
-    y: ripple.y - window.scrollY + Math.sin(angle) * r,
+    x: ripple.x - getViewPoint().x + Math.cos(angle) * r,
+    y: ripple.y - getViewPoint().y + Math.sin(angle) * r,
   };
 }
 

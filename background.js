@@ -167,10 +167,7 @@ const BG = {
   vortexSpin: 0,           // biggest twist, in radians (0 = no swirl round the orb)
   vortexSpeed: 0.35,       // how fast the twist swings back and forth
   fps: 30,                 // frames per second for the animation
-  panFps: 60,              // ...and while the view pans (flight.js): the sun and moon hang
-                           // at a fixed place on the screen, so they'd shudder if the
-                           // picture under them lagged behind the scrolling page (only
-                           // the cheap last step runs this often: setBackgroundViewFrame)
+                           // (while the view pans, the last step runs every frame: setBackgroundViewFrame)
 
   // Click wave through the swirl layer
   rippleSpeed: 200,        // how fast the wave spreads, px per second
@@ -240,6 +237,11 @@ const BG = {
   dayStart: 0.1,           // where in the day the orb starts (0 = sunrise; see dayShare)
   dayShare: 0.6,           // share of the day the sun is up (sunset at this point; the rest is night)
   dayDrift: 600,           // seconds for the day to go all the way round by itself, even sitting still
+  viewPad: 100,            // the layer is only drawn on screen and this far round it, px
+  tileSize: 96,            // the landscape is painted in squares this big (canvas px), a few per frame,
+                           // so painting never holds up a frame
+  tilesPerFrame: 4,        // newly uncovered squares painted per drawn frame
+  repaintsPerFrame: 2,     // squares repainted per drawn frame as the day's colours drift
   dayRepaint: 0.008,       // repaint the landscape's colours once the day has drifted this far (share of a day)
   twilightFlush: 1,        // how much sunrise and sunset flush the colours (0 = not at all)
   twilightGlow: 0.8,       // how strong the glow over the sky is round sunrise and sunset (0-1)
@@ -263,7 +265,6 @@ const BG = {
   resolution: 0.3,         // base canvas pixels per page pixel; lower = faster, softer
   liteResolution: 0.24,    // swirlResolution in lite mode (slow devices)
   liteFps: 24,             // fps in lite mode
-  litePanFps: 30,          // panFps in lite mode
   liteSlowness: 1.6,       // go lite if frames come this many times slower than fps
   swirlResolution: 0.36,   // same for the animated swirl layer (higher = crisper outlines, slower)
 };
@@ -325,6 +326,9 @@ const swirlState = {
   terrainProgram: null,        // draws the landscape into a texture
   copyProgram: null,           // copies the landscape across when the world shifts
   terrainTextures: [],         // [current landscape, spare]
+  terrainUniforms: {},         // its settings' locations (asking the graphics card each time is slow)
+  unpaintedTiles: [],          // squares of the landscape not painted yet (off screen; setTerrainPainted)
+  staleTiles: [],              // ...and ones to repaint as the day drifts
   framebuffer: null,
   origin: null,                // world px of the page's top-left corner
   uniforms: {},
@@ -350,9 +354,8 @@ const swirlState = {
   canvasHeight: 0,
   startTime: performance.now(),
   lastFrameTime: 0,
-  drawnScrollX: 0,         // the scroll when the layer was last drawn
-  drawnScrollY: 0,
-  lastPanTime: 0,          // when it was last put together for a pan (ms)
+  drawnViewX: null,        // where the view was when the layer was last drawn
+  drawnViewY: null,
   frame: 0,
 };
 
@@ -400,6 +403,12 @@ function getColourValue(name) {
 function getRgba(name, strength) {
   const rgb = getColourValue(name);
   return "rgba(" + rgb[0] + ", " + rgb[1] + ", " + rgb[2] + ", " + (strength / 100) + ")";
+}
+
+function getViewPoint() {
+  // The page px at the screen's top left (flight.js moves the view).
+  const pageBox = backgroundPage.getBoundingClientRect();
+  return { x: -pageBox.left, y: -pageBox.top };
 }
 
 function getSeconds() {
@@ -2149,7 +2158,8 @@ function getCompiledShader(gl, type, source) {
 
 function setSwirlRenderer() {
   // Prepares WebGL once. Leaves swirlState.gl as null if it isn't available.
-  const gl = swirlCanvas.getContext("webgl", { premultipliedAlpha: true, alpha: true });
+  const settings = { premultipliedAlpha: true, alpha: true };
+  const gl = swirlCanvas.getContext("webgl2", settings) || swirlCanvas.getContext("webgl", settings);
   if (!gl) {
     return;
   }
@@ -2260,8 +2270,9 @@ function setTerrainRenderer(gl) {
 // The river field is read back from the GPU as a small map round the orb,
 // only when the orb nears the edge of the last one. Reading from the GPU
 // makes the page wait for everything the GPU is still drawing, which on
-// phones took long enough to make the view jump, so it shouldn't happen
-// every few frames.
+// phones took long enough to make the view jump. So with WebGL 2 the map is
+// copied over in the background and picked up a few frames later (the last
+// map does until then); without it, it shouldn't happen every few frames.
 const RIVER_MAP = {
   size: 160,               // pixels each way
   spacing: 32,             // landscape px between pixels (so ~5000 px across; wider spacing blurs the ribbons' edges)
@@ -2270,6 +2281,10 @@ const RIVER_MAP = {
 
 const riverMap = {
   ready: false,
+  buffer: null,            // WebGL 2: where the next map is copied to...
+  fence: null,             // ...and the signal that it has arrived (null = none on its way)
+  nextX: 0,                // the next map's x and y
+  nextY: 0,
   x: 0,                    // landscape px of pixel (0, 0)
   y: 0,
   values: new Float32Array(RIVER_MAP.size * RIVER_MAP.size),
@@ -2278,26 +2293,61 @@ const riverMap = {
 
 function setRiverMap(x, y) {
   // Reads the ribbon field on a grid centred on landscape point (x, y).
+  if (riverMap.fence !== null) {
+    return;    // one is on its way
+  }
   const gl = swirlState.gl;
   const size = RIVER_MAP.size;
   const half = (size - 1) / 2 * RIVER_MAP.spacing;
-  riverMap.x = Math.round(x - half);
-  riverMap.y = Math.round(y - half);
+  riverMap.nextX = Math.round(x - half);
+  riverMap.nextY = Math.round(y - half);
   gl.useProgram(swirlState.terrainProgram);
-  const probeLocation = gl.getUniformLocation(swirlState.terrainProgram, "u_probe");
-  gl.uniform3f(probeLocation, riverMap.x, riverMap.y, RIVER_MAP.spacing);
+  gl.uniform3f(getTerrainUniform("u_probe"), riverMap.nextX, riverMap.nextY, RIVER_MAP.spacing);
   gl.bindFramebuffer(gl.FRAMEBUFFER, swirlState.framebuffer);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, swirlState.probeTexture, 0);
   gl.viewport(0, 0, size, size);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
-  const pixels = new Uint8Array(size * size * 4);
-  gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-  gl.uniform3f(probeLocation, 0, 0, 0);
+  gl.uniform3f(getTerrainUniform("u_probe"), 0, 0, 0);
+  if (typeof gl.fenceSync === "function") {
+    if (riverMap.buffer === null) {
+      riverMap.buffer = gl.createBuffer();
+    }
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, riverMap.buffer);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, size * size * 4, gl.STREAM_READ);
+    gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    riverMap.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+  } else {
+    const pixels = new Uint8Array(size * size * 4);
+    gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    setRiverMapValues(pixels);
+  }
   setTerrainDone();
-  for (let i = 0; i < size * size; i++) {
+}
+
+function setRiverMapArrived() {
+  // Picks up the map on its way, once it's there.
+  const gl = swirlState.gl;
+  if (riverMap.fence === null || gl.getSyncParameter(riverMap.fence, gl.SYNC_STATUS) !== gl.SIGNALED) {
+    return;
+  }
+  gl.deleteSync(riverMap.fence);
+  riverMap.fence = null;
+  const pixels = new Uint8Array(RIVER_MAP.size * RIVER_MAP.size * 4);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, riverMap.buffer);
+  gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  setRiverMapValues(pixels);
+}
+
+function setRiverMapValues(pixels) {
+  for (let i = 0; i < RIVER_MAP.size * RIVER_MAP.size; i++) {
     riverMap.values[i] = (pixels[i * 4] + pixels[i * 4 + 1] / 255) / 255;
     riverMap.widths[i] = pixels[i * 4 + 2] / 255 * 400;
   }
+  riverMap.x = riverMap.nextX;
+  riverMap.y = riverMap.nextY;
   riverMap.ready = true;
 }
 
@@ -2336,10 +2386,14 @@ function getRiverProbe(pageX, pageY) {
   const step = 30;
   const x = (swirlState.origin.x + pageX) / BG.zoom;
   const y = (swirlState.origin.y + pageY) / BG.zoom;
+  setRiverMapArrived();
   const extent = (RIVER_MAP.size - 1) * RIVER_MAP.spacing;
   const edge = extent * RIVER_MAP.margin;
   if (!riverMap.ready || x < riverMap.x + edge || y < riverMap.y + edge || x > riverMap.x + extent - edge || y > riverMap.y + extent - edge) {
     setRiverMap(x, y);
+  }
+  if (!riverMap.ready) {
+    return null;    // the first map is still on its way
   }
   const values = [
     getRiverFolded(getRiverMapSample(riverMap.values, x, y)),
@@ -2387,6 +2441,14 @@ function setWorldOriginStart() {
   }
 }
 
+function getTerrainUniform(name) {
+  const known = swirlState.terrainUniforms;
+  if (!(name in known)) {
+    known[name] = swirlState.gl.getUniformLocation(swirlState.terrainProgram, name);
+  }
+  return known[name];
+}
+
 function setTerrainUniforms() {
   const gl = swirlState.gl;
   const program = swirlState.terrainProgram;
@@ -2397,12 +2459,12 @@ function setTerrainUniforms() {
       colours.push(value / 255);
     }
   }
-  gl.uniform3fv(gl.getUniformLocation(program, "u_paint"), new Float32Array(colours));
-  gl.uniform1f(gl.getUniformLocation(program, "u_seed"), (swirlSeed % 89) * 1.37);
-  gl.uniform4f(gl.getUniformLocation(program, "u_land"), BG.riverSize, BG.riverWidth, BG.ribbonCeiling, BG.ribbonFade);
-  gl.uniform1f(gl.getUniformLocation(program, "u_riverSpacing"), BG.riverSpacing);
-  gl.uniform3f(gl.getUniformLocation(program, "u_day"), BG.dayWidth, BG.dayStart + swirlState.paintedDrift, BG.dayShare);
-  gl.uniform1f(gl.getUniformLocation(program, "u_loop"), BG.dayWidth);
+  gl.uniform3fv(getTerrainUniform("u_paint"), new Float32Array(colours));
+  gl.uniform1f(getTerrainUniform("u_seed"), (swirlSeed % 89) * 1.37);
+  gl.uniform4f(getTerrainUniform("u_land"), BG.riverSize, BG.riverWidth, BG.ribbonCeiling, BG.ribbonFade);
+  gl.uniform1f(getTerrainUniform("u_riverSpacing"), BG.riverSpacing);
+  gl.uniform3f(getTerrainUniform("u_day"), BG.dayWidth, BG.dayStart + swirlState.paintedDrift, BG.dayShare);
+  gl.uniform1f(getTerrainUniform("u_loop"), BG.dayWidth);
   const clearings = [];
   const fronts = [];
   for (let i = 0; i < 3; i++) {
@@ -2415,14 +2477,14 @@ function setTerrainUniforms() {
       fronts.push(0, 0, 0, 0);
     }
   }
-  gl.uniform4fv(gl.getUniformLocation(program, "u_clearings"), new Float32Array(clearings));
-  gl.uniform4fv(gl.getUniformLocation(program, "u_clearingFronts"), new Float32Array(fronts));
-  gl.uniform4f(gl.getUniformLocation(program, "u_layout"), BG.horizon, BG.shoreLevel, BG.sceneWidth, BG.valleyWidth);
-  gl.uniform4f(gl.getUniformLocation(program, "u_ranges"), BG.farHeight, BG.midHeight, BG.hillHeight, BG.treeSpacing);
+  gl.uniform4fv(getTerrainUniform("u_clearings"), new Float32Array(clearings));
+  gl.uniform4fv(getTerrainUniform("u_clearingFronts"), new Float32Array(fronts));
+  gl.uniform4f(getTerrainUniform("u_layout"), BG.horizon, BG.shoreLevel, BG.sceneWidth, BG.valleyWidth);
+  gl.uniform4f(getTerrainUniform("u_ranges"), BG.farHeight, BG.midHeight, BG.hillHeight, BG.treeSpacing);
   // The landscape is measured in its own px: world px divided by the zoom,
   // so zooming out shows more of it.
   gl.uniform3f(
-    gl.getUniformLocation(program, "u_world"),
+    getTerrainUniform("u_world"),
     (swirlState.origin.x - BG.margin) / BG.zoom,
     (swirlState.origin.y - BG.margin) / BG.zoom,
     1 / (BG.swirlResolution * BG.zoom)
@@ -2449,23 +2511,108 @@ function setTerrainDone() {
   gl.activeTexture(gl.TEXTURE0);
 }
 
+function getTerrainTiles(x, y, width, height) {
+  // Cuts part of the picture (canvas px) into squares to paint.
+  const tiles = [];
+  for (let top = y; top < y + height; top += BG.tileSize) {
+    for (let left = x; left < x + width; left += BG.tileSize) {
+      tiles.push({
+        x: left,
+        y: top,
+        width: Math.min(BG.tileSize, x + width - left),
+        height: Math.min(BG.tileSize, y + height - top),
+      });
+    }
+  }
+  return tiles;
+}
+
+function getShiftedTiles(tiles, shiftX, shiftY) {
+  // Waiting squares move with the picture; what slides off it is dropped.
+  const kept = [];
+  for (const tile of tiles) {
+    const left = Math.max(0, tile.x - shiftX);
+    const top = Math.max(0, tile.y - shiftY);
+    const right = Math.min(swirlState.canvasWidth, tile.x - shiftX + tile.width);
+    const bottom = Math.min(swirlState.canvasHeight, tile.y - shiftY + tile.height);
+    if (right > left && bottom > top) {
+      kept.push({ x: left, y: top, width: right - left, height: bottom - top });
+    }
+  }
+  return kept;
+}
+
+function getViewBox(pad) {
+  // The part of the picture on screen, and pad page px round it (canvas px).
+  const view = getViewPoint();
+  if (swirlState.pendingShift) {
+    view.x -= swirlState.pendingShift.x;
+    view.y -= swirlState.pendingShift.y;
+  }
+  const ratio = BG.swirlResolution;
+  const left = Math.max(0, Math.floor((view.x + BG.margin - pad) * ratio));
+  const top = Math.max(0, Math.floor((view.y + BG.margin - pad) * ratio));
+  const right = Math.min(swirlState.canvasWidth, Math.ceil((view.x + BG.margin + window.innerWidth + pad) * ratio));
+  const bottom = Math.min(swirlState.canvasHeight, Math.ceil((view.y + BG.margin + window.innerHeight + pad) * ratio));
+  return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top), viewX: view.x, viewY: view.y };
+}
+
+function setTerrainPainted(newTiles, oldTiles) {
+  // Paints some of the waiting squares: always any that are about to show,
+  // then up to newTiles others and up to oldTiles repaints.
+  if (swirlState.unpaintedTiles.length === 0 && (oldTiles === 0 || swirlState.staleTiles.length === 0)) {
+    return;
+  }
+  const box = getViewBox(BG.margin);   // the live warp reaches a little way off screen
+  const painting = [];
+  const waiting = [];
+  for (const tile of swirlState.unpaintedTiles) {
+    const isShowing = tile.x < box.x + box.width && tile.x + tile.width > box.x
+      && tile.y < box.y + box.height && tile.y + tile.height > box.y;
+    if (isShowing) {
+      painting.push(tile);
+    } else {
+      waiting.push(tile);
+    }
+  }
+  painting.push(...waiting.splice(0, newTiles));
+  swirlState.unpaintedTiles = waiting;
+  if (waiting.length === 0) {
+    painting.push(...swirlState.staleTiles.splice(0, oldTiles));
+  }
+  if (painting.length === 0) {
+    return;
+  }
+  const gl = swirlState.gl;
+  setTerrainUniforms();
+  setTerrainTarget(swirlState.terrainTextures[0]);
+  gl.useProgram(swirlState.terrainProgram);
+  gl.enable(gl.SCISSOR_TEST);
+  for (const tile of painting) {
+    gl.scissor(tile.x, tile.y, tile.width, tile.height);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  setTerrainDone();
+}
+
 function setTerrain() {
-  // Draws the whole landscape (on layout).
+  // Starts the whole landscape afresh (on layout): what's on screen now,
+  // the rest over the next frames.
   const gl = swirlState.gl;
   for (const texture of swirlState.terrainTextures) {
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, swirlState.canvasWidth, swirlState.canvasHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   }
-  setTerrainUniforms();
-  setTerrainTarget(swirlState.terrainTextures[0]);
-  gl.useProgram(swirlState.terrainProgram);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  swirlState.unpaintedTiles = getTerrainTiles(0, 0, swirlState.canvasWidth, swirlState.canvasHeight);
+  swirlState.staleTiles = [];
+  setTerrainPainted(reducedMotion.matches ? Infinity : 0, 0);
   setTerrainDone();
 }
 
 function setTerrainShifted(shiftX, shiftY) {
   // The world moved by (shiftX, shiftY) canvas px: copy what's still in the
-  // picture across, and draw only the strips that are new.
+  // picture across, and queue the strips that are new (they're off screen,
+  // so they're painted over the next frames: setTerrainPainted).
   const gl = swirlState.gl;
   const width = swirlState.canvasWidth;
   const height = swirlState.canvasHeight;
@@ -2481,9 +2628,10 @@ function setTerrainShifted(shiftX, shiftY) {
   gl.uniform2f(gl.getUniformLocation(swirlState.copyProgram, "u_offset"), shiftX, shiftY);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-  setTerrainUniforms();
-  gl.useProgram(swirlState.terrainProgram);
-  gl.enable(gl.SCISSOR_TEST);
+  swirlState.terrainTextures = [newTexture, oldTexture];
+  setTerrainDone();
+  swirlState.unpaintedTiles = getShiftedTiles(swirlState.unpaintedTiles, shiftX, shiftY);
+  swirlState.staleTiles = getShiftedTiles(swirlState.staleTiles, shiftX, shiftY);
   // A shift bigger than the picture just redraws all of it.
   shiftX = Math.max(-width, Math.min(width, shiftX));
   shiftY = Math.max(-height, Math.min(height, shiftY));
@@ -2499,11 +2647,8 @@ function setTerrainShifted(shiftX, shiftY) {
     strips.push([0, 0, width, -shiftY]);
   }
   for (const strip of strips) {
-    gl.scissor(strip[0], strip[1], strip[2], strip[3]);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    swirlState.unpaintedTiles.push(...getTerrainTiles(strip[0], strip[1], strip[2], strip[3]));
   }
-  swirlState.terrainTextures = [newTexture, oldTexture];
-  setTerrainDone();
 }
 
 function getShiftStep() {
@@ -2522,7 +2667,7 @@ function setBackgroundShift(dx, dy) {
   // Slides the world under the page by (dx, dy) page px (flight.js keeps the
   // orb near the middle of the page this way, so the world never ends).
   // Everything on the page moves back by the same amount, and flight.js
-  // scrolls the view to match, so nothing visibly jumps.
+  // moves the view to match, so nothing visibly jumps.
   const centre = getCentrePagePoint();
   setWorldOriginStart();
   swirlState.origin.x += dx;
@@ -2550,14 +2695,12 @@ function setBackgroundShift(dx, dy) {
     setVortexUniform();
     setWorldUniform();
   }
-  // This frame is drawn before flight.js scrolls the view to match the
+  // This frame is drawn before flight.js moves the view to match the
   // shift, so the page is still where it was on screen: the sun allows for
   // where it's about to be (setSunUniform).
   swirlState.pendingShift = { x: dx, y: dy };
   setSwirlFrame(getSeconds());
   swirlState.pendingShift = null;
-  swirlState.drawnScrollX = window.scrollX - dx;   // drawn for the scroll it's about to have
-  swirlState.drawnScrollY = window.scrollY - dy;
 }
 
 function setBackgroundZoom(zoom) {
@@ -2684,15 +2827,15 @@ function getHeightInDay(day, upShare) {
 function setDayDrift(seconds) {
   // The day also turns slowly by itself, so the sun and moon keep creeping
   // up or down even when nothing moves. The sun follows it smoothly; the
-  // landscape's colours catch up with a repaint now and then (a step too
-  // small to see).
+  // landscape's colours catch up now and then, a few squares a frame (a step
+  // too small to see).
   if (reducedMotion.matches) {
     return;
   }
   swirlState.dayDrift = seconds / BG.dayDrift;
   if (Math.abs(swirlState.dayDrift - swirlState.paintedDrift) > BG.dayRepaint) {
     swirlState.paintedDrift = swirlState.dayDrift;
-    setTerrain();
+    swirlState.staleTiles = getTerrainTiles(0, 0, swirlState.canvasWidth, swirlState.canvasHeight);
   }
 }
 
@@ -2790,15 +2933,37 @@ function setSwirlFrame(seconds) {
     return;
   }
 
-  setDayDrift(seconds);   // first: a repaint of the landscape rebinds textures
+  setDayDrift(seconds);
+  if (getIsSwirlAnimating()) {
+    setTerrainPainted(BG.tilesPerFrame, BG.repaintsPerFrame);
+  } else {
+    setTerrainPainted(Infinity, Infinity);
+  }
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, swirlState.texture);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, swirlState.sourceCanvas);
   gl.uniform1f(swirlState.uniforms.u_time, seconds);
+  setSwirlComposed();
+}
+
+function setSwirlComposed() {
+  // The last step: puts the landscape, rings, rays, sun and moon together on
+  // screen. Only the part that shows is drawn (about a fifth of the
+  // picture); setBackgroundViewFrame draws it again whenever the view moves.
+  // With reduced motion nothing redraws it, so all of it is drawn.
+  const gl = swirlState.gl;
+  const box = getViewBox(BG.viewPad);
+  swirlState.drawnViewX = box.viewX;
+  swirlState.drawnViewY = box.viewY;
   setSunUniform();
+  if (getIsSwirlAnimating()) {
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(box.x, swirlState.canvasHeight - box.y - box.height, box.width, box.height);   // (y goes up here)
+  }
   gl.clearColor(0, 0, 0, 0);
   gl.clear(gl.COLOR_BUFFER_BIT);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.disable(gl.SCISSOR_TEST);
 }
 
 function getIsSwirlAnimating() {
@@ -2862,7 +3027,6 @@ function getIsPlainView() {
 function setLiteSettings() {
   BG.swirlResolution = BG.liteResolution;
   BG.fps = BG.liteFps;
-  BG.panFps = BG.litePanFps;
   BG.shimmer = 0;
   swirlState.lite = true;
 }
@@ -2909,39 +3073,29 @@ function setSwirlAnimation(now) {
 
 function setSwirlDrawn(now) {
   swirlState.lastFrameTime = now;
-  swirlState.drawnScrollX = window.scrollX;
-  swirlState.drawnScrollY = window.scrollY;
   const seconds = (now - swirlState.startTime) / 1000;
   setRingFlow(seconds);
   setCelebrationColours(seconds);
   setSwirlFrame(seconds);
 }
 
-function setBackgroundViewFrame(now) {
+function setBackgroundViewFrame() {
   // Used by flight.js each frame, right after it moves the view: if the view
-  // panned since the layer was last drawn, puts it together again now (up
-  // to BG.panFps), so the sun and moon stay put on the screen instead of
-  // sliding with the page and snapping back. Only the last step runs: the
-  // rings and rays picture isn't redrawn or sent to the graphics card again
-  // (that's the slow part, on phones especially), it waits for the next
-  // animation frame (BG.fps).
-  if (!swirlState.ready || !swirlState.gl || !getIsSwirlAnimating() || getIsPlainView() || getIsInsideBuilding()) {
+  // panned since the layer was last drawn, puts it together again now, so
+  // the sun and moon stay put on the screen instead of sliding with the page
+  // and snapping back (every frame, however fast the screen refreshes). Only
+  // the last step runs: the rings and rays picture isn't redrawn or sent to
+  // the graphics card again (that's the slow part, on phones especially), it
+  // waits for the next animation frame (BG.fps).
+  if (!getIsSwirlAnimating() || getIsPlainView() || getIsInsideBuilding()) {
     return;
   }
-  if (window.scrollX === swirlState.drawnScrollX && window.scrollY === swirlState.drawnScrollY) {
+  const view = getViewPoint();
+  if (Math.abs(view.x - swirlState.drawnViewX) < 0.01 && Math.abs(view.y - swirlState.drawnViewY) < 0.01) {
     return;
   }
-  if (now - swirlState.lastPanTime < 1000 / BG.panFps - 3) {
-    return;
-  }
-  swirlState.lastPanTime = now;
-  swirlState.drawnScrollX = window.scrollX;
-  swirlState.drawnScrollY = window.scrollY;
-  const gl = swirlState.gl;
-  setSunUniform();
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  setTerrainPainted(0, 0);
+  setSwirlComposed();
 }
 
 function setSwirlMotion() {

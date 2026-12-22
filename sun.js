@@ -1880,26 +1880,11 @@ function getIsPanelOpen() {
 // ---------- The view ----------
 
 function setViewOnOrb(smooth) {
-  // Scrolls the world so the orb sits in the middle of the screen. Once
-  // flight.js is running its camera follows the orb anyway.
+  // Moves the view so the orb sits in the middle of the screen (flight.js;
+  // once it's running its camera follows the orb anyway).
   if (typeof setCameraOnOrb === "function") {
     setCameraOnOrb(smooth);
-    return;
   }
-  let point = getCentrePagePoint();
-  if (sunState.hasPosition) {
-    point = { x: sunState.toX, y: sunState.toY };
-  }
-  const pageBox = backgroundPage.getBoundingClientRect();
-  let behavior = "auto";
-  if (smooth && !sunMotion.matches) {
-    behavior = "smooth";
-  }
-  window.scrollTo({
-    left: window.scrollX + pageBox.left + point.x - window.innerWidth / 2,
-    top: window.scrollY + pageBox.top + point.y - window.innerHeight / 2,
-    behavior: behavior,
-  });
 }
 
 function getIsPlanetOnScreen(index) {
@@ -2287,7 +2272,6 @@ for (const name of ["wheel", "touchmove", "keydown", "pointerdown"]) {
     sunState.viewMoved = true;
   }, { passive: true });
 }
-window.addEventListener("scroll", setLabelPosition, { passive: true });
 document.querySelector(".mark").addEventListener("click", function (event) {
   event.preventDefault();
   if (typeof setOrbHome === "function") {

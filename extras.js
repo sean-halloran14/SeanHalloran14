@@ -56,7 +56,7 @@ const extrasState = {
   collected: new Set(),     // stardust specks already taken ("x,y" cell keys)
   stardust: 0,
   boostUntil: -1,           // seconds
-  lastOrb: null,            // last orb page point, for the direction of travel
+  lastOrb: null,            // last orb world point, for the direction of travel
   headingX: 1,              // unit direction the orb was last going
   headingY: 0,
   startTime: performance.now(),
@@ -284,8 +284,11 @@ function getFlightSpeedFactor() {
 // ---------- Every frame ----------
 
 function setHeading() {
-  // Remembers which way the orb was last going (for boosts).
-  const orb = getCentrePagePoint();
+  // Remembers which way the orb was last going (for boosts). In the world,
+  // not on the page: the page slides back under the orb now and then
+  // (flight.js), which looked like turning round, and a boost then jolted
+  // the orb backwards.
+  const orb = getOrbWorld();
   const last = extrasState.lastOrb;
   extrasState.lastOrb = orb;
   if (!last) {
