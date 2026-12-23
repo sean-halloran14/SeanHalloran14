@@ -151,8 +151,8 @@ function getStardustAround(world, reach) {
 
 function setStardustCollected() {
   // Specks the orb flies through go into the meter.
-  if (getOrbDepth() > BG.deepStart) {
-    return;    // the deep hides them
+  if (getOrbDepth() > BG.layers.lake) {
+    return;    // they're hidden under the lake's bed
   }
   const orb = getOrbWorld();
   let gained = 0;

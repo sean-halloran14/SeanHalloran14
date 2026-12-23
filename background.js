@@ -224,10 +224,12 @@ const BG = {
   // The mid-point: the middle of the globe. Diving through it turns the
   // world upside-down, until the orb comes back through (setCoreFrame).
   flipTime: 0.9,           // seconds the orb's somersault takes there
-  deepStart: 0.22,         // how far down the lake turns into the glowing deep: from here...
-  deepFull: 0.42,          // ...to here (shares of the way to the middle)
+  // The layers inside it (getDeep): how far down each one ends, as a share of
+  // the way to the middle. Not to scale: the real crust would be too thin to
+  // see. layers.js names them.
+  layers: { lake: 0.24, crust: 0.32, upperMantle: 0.47, lowerMantle: 0.68 },   // (then the outer core, down to coreRadius)
   nightMargin: 0.25,       // coming out in the night, it's at least this far from dusk and dawn (share of the night)
-  coreRadius: 0.085,       // the core's size (share of the globe's)
+  coreRadius: 0.085,       // the inner core's size (share of the globe's)
   coreNear: 0.2,           // this near the middle, the orb flies freely round the core (share of the globe's radius)
   coreInside: 0.1,         // ...and this near, it's going through it: it comes out opposite where it went in
   // The paintings' colours. Order matters (the shader's SPACE, INDIGO, ...).
@@ -483,6 +485,8 @@ const coreState = {
   y: 0,
   worldX: 0,               // the orb last frame (world px)
   worldY: 0,
+  viewX: 0,                // the view's left edge then (world px)
+  isRighting: false,       // it came out of the core at a slant: the globe is easing round to put the ground above or below it
   land: 0,                 // which spot of the surface it's under (landscape px)
   inside: null,            // since it went into the core: { x, y } the way in (unit), isFlipped, isDay
   restX: 0,                // how far off its proper place the core is still drawn (screen px)
@@ -593,6 +597,7 @@ function setCorePlaced() {
   const orb = getDrawnOrb();
   coreState.worldX = swirlState.origin.x + orb.x;
   coreState.worldY = swirlState.origin.y + orb.y;
+  coreState.viewX = swirlState.origin.x + getViewPoint().x;
 }
 
 function setCoreZoomed(oldRadius) {
@@ -612,7 +617,7 @@ function setCoreFrame(elapsed) {
   }
   const near = curve.radius * BG.coreNear;
   if (!coreState.isNear) {
-    const fade = Math.exp(-elapsed / 0.25);
+    const fade = Math.exp(-elapsed / 0.4);
     coreState.restX *= fade;
     coreState.restY *= fade;
     coreState.hiding = Math.max(0, coreState.hiding - elapsed / 0.35);
@@ -636,6 +641,7 @@ function setCoreFrame(elapsed) {
     coreState.land = (swirlState.origin.x + curve.x + Math.atan2(orb.x - curve.x, Math.abs(curve.y - orb.y)) * curve.radius) / BG.zoom;
     coreState.isNear = true;
     coreState.inside = null;
+    coreState.isRighting = false;
     setCorePlaced();
     return false;
   }
@@ -667,8 +673,10 @@ function setCoreFrame(elapsed) {
     }
     return false;
   }
-  const off = setCoreRighted(curve, elapsed);
-  if ((distance > near * 1.04 && Math.abs(off) < 0.12) || distance > near * 1.4) {
+  if (coreState.isRighting) {
+    setCoreRighted(curve, elapsed);
+  }
+  if ((distance > near * 1.04 && !coreState.isRighting) || distance > near * 1.4) {
     setWorldAnchored(curve);
     coreState.isNear = false;
     flipState.turnX = null;
@@ -677,51 +685,54 @@ function setCoreFrame(elapsed) {
 }
 
 function setCoreFlown(curve) {
-  // Moves the orb round the core by as much as it moved on the page. Further
-  // out, going sideways turns the globe no faster than it does up at the
-  // surface; close to the core it's a straight line.
+  // Moves the orb round the core by as much as it moved on the page. In the
+  // core that's a straight line, whichever way. Outside it, the globe turns
+  // as the view pans, as it does everywhere else, all of it at the surface's
+  // rate (setDeepTurned).
   const side = flipState.isFlipped ? -1 : 1;
   const wasX = coreState.worldX;
   const wasY = coreState.worldY;
+  const wasViewX = coreState.viewX;
   setCorePlaced();
   const dx = coreState.worldX - wasX;
   const dy = (coreState.worldY - wasY) * side;
   if (Math.hypot(dx, dy) > Math.hypot(window.innerWidth, window.innerHeight)) {
     return;   // a layout change, not flight
   }
-  const distance = Math.max(0.001, Math.hypot(coreState.x, coreState.y));
-  const outX = coreState.x / distance;
-  const outY = coreState.y / distance;
-  const away = dx * outX + dy * outY;
-  let along = dy * outX - dx * outY;   // (clockwise)
-  const angle = Math.atan2(coreState.y, coreState.x);
-  if (coreState.inside === null) {
-    along *= 1 + (distance / curve.radius - 1) * getCoreFar(curve, distance);
+  if (coreState.inside !== null) {
+    coreState.x += dx;
+    coreState.y += dy;
+    return;
   }
-  coreState.x += outX * away - outY * along;
-  coreState.y += outY * away + outX * along;
-  if (coreState.inside === null) {
-    const turned = getAngleBetween(angle, Math.atan2(coreState.y, coreState.x));
-    coreState.land += side * turned * curve.radius / BG.zoom;
+  const wasAngle = Math.atan2(coreState.y, coreState.x);
+  const wasDistance = Math.hypot(coreState.x, coreState.y);
+  const panned = coreState.isRighting ? 0 : coreState.viewX - wasViewX;
+  coreState.x += dx - panned;
+  coreState.y += dy;
+  const turn = -side * panned / curve.radius;
+  flipState.turn = (flipState.turn + turn) % (2 * Math.PI);
+  // Diving at it from a little to one side, drift over its middle.
+  const dived = wasDistance - Math.hypot(coreState.x, coreState.y);
+  if (dived > 0 && !coreState.isRighting) {
+    const distance = Math.hypot(coreState.x, coreState.y);
+    const angle = Math.atan2(coreState.y, coreState.x);
+    const drifted = angle + getAngleBetween(angle, -side * Math.PI / 2) * (1 - Math.exp(-dived / 120));
+    coreState.x = Math.cos(drifted) * distance;
+    coreState.y = Math.sin(drifted) * distance;
   }
-}
-
-function getCoreFar(curve, distance) {
-  // 0 at the core, 1 where the orb stops flying freely round it.
-  const from = curve.radius * BG.coreInside;
-  const t = Math.min(1, Math.max(0, (distance - from) / (curve.radius * BG.coreNear - from)));
-  return t * t * (3 - 2 * t);
+  const moved = getAngleBetween(wasAngle, Math.atan2(coreState.y, coreState.x)) - turn;
+  coreState.land += side * moved * curve.radius / BG.zoom;
 }
 
 function setCoreRighted(curve, elapsed) {
-  // Eases the globe round the orb until the ground is straight above or below
-  // it again. Returns the angle still to go.
+  // After coming out of the core at a slant: eases the whole globe round
+  // until the ground is straight above or below the orb again.
   const distance = Math.hypot(coreState.x, coreState.y);
-  const far = getCoreFar(curve, distance);
   const side = flipState.isFlipped ? -1 : 1;
-  // The core belongs in the middle of the screen; close by, right under (or
-  // over) the orb, so flying straight at it goes through its middle.
-  const across = Math.max(-0.9 * distance, Math.min(0.9 * distance, (getDrawnOrb().x - curve.x) * far));
+  const from = curve.radius * BG.coreInside;
+  const far = Math.min(1, Math.max(0, (distance - from) / (curve.radius * BG.coreNear - from)));
+  // (The core belongs in the middle of the screen.)
+  const across = Math.max(-0.9 * distance, Math.min(0.9 * distance, getDrawnOrb().x - curve.x));
   const proper = Math.atan2(-side * Math.sqrt(distance * distance - across * across), across);
   const angle = Math.atan2(coreState.y, coreState.x);
   const off = getAngleBetween(angle, proper);
@@ -729,7 +740,9 @@ function setCoreRighted(curve, elapsed) {
   coreState.x = Math.cos(angle + turn) * distance;
   coreState.y = Math.sin(angle + turn) * distance;
   flipState.turn = (flipState.turn + turn) % (2 * Math.PI);
-  return off - turn;
+  if (Math.abs(off - turn) < 0.03) {
+    coreState.isRighting = false;
+  }
 }
 
 function setCoreLeft(curve) {
@@ -740,6 +753,7 @@ function setCoreLeft(curve) {
   const side = flipState.isFlipped ? -1 : 1;
   const turned = getAngleBetween(Math.atan2(way.y, way.x), Math.atan2(coreState.y, coreState.x));
   coreState.inside = null;
+  coreState.isRighting = true;
   if (flipState.isFlipped === way.isFlipped) {
     coreState.land += side * turned * curve.radius / BG.zoom;
     return;
@@ -1574,7 +1588,8 @@ uniform vec4 u_moon;          // the moon: x, y, radius (canvas pixels), how muc
 uniform float u_sunRising;    // 1 in the morning half of the day (sunrise), 0 in the evening half (sunset)
 uniform vec3 u_twilight;      // how strong: sunrise/sunset flush (0-1), sky glow (0-1), night (0-1)
 uniform vec4 u_curve;         // the globe: its middle (x, y), the radius drawn at true width (canvas px; 0 = flat), its radius
-uniform vec4 u_deep;          // where the deep starts and is full, the core's size (shares of the globe's radius), -1 = shown upside-down
+uniform vec2 u_deep;          // the inner core's size (share of the globe's radius), -1 = shown upside-down
+uniform vec4 u_layers;        // how far down the lake, crust, upper and lower mantle end (shares of the way to the middle)
 uniform vec3 u_deepMiddle;    // the core's middle (x, y, canvas px), how far the deep covers everything (0-1)
 uniform vec2 u_deepTurn;      // how far round the globe has turned (its cosine and sine)
 uniform sampler2D u_town0;    // the places' buildings (town.js), standing on the landscape...
@@ -1603,49 +1618,87 @@ float getNoise(vec2 p) {
 }
 
 vec4 getDeep(vec2 fromMiddle) {
-  // Inside the globe: dark water in slow rings round a glowing core. Alpha is
-  // how much of it shows. Drawn the way up it's seen on the screen, so nothing
-  // jumps when the world turns over there (setCoreCrossed), and turned with
-  // the surface (setDeepTurned).
+  // Inside the globe, under the lake: the crust, the upper and lower mantle,
+  // the liquid outer core and the solid inner core, each a ring round the
+  // globe's middle. They're part of the globe, so they turn with the surface
+  // (setDeepTurned). Alpha is where they show. Drawn the way up it's seen on
+  // the screen, so nothing jumps when the world turns over in the core
+  // (setCoreCrossed).
   float radius = u_curve.w;
-  vec2 p = vec2(fromMiddle.x, fromMiddle.y * u_deep.w);
+  vec2 p = vec2(fromMiddle.x, fromMiddle.y * u_deep.y);
   p = vec2(p.x * u_deepTurn.x + p.y * u_deepTurn.y, p.y * u_deepTurn.x - p.x * u_deepTurn.y);
   float out01 = length(p) / radius;
-  float shown = max(smoothstep(u_deep.x, u_deep.y, 1.0 - out01), u_deepMiddle.z);
-  if (u_curve.z <= 0.0 || shown <= 0.0) {
+  float down = 1.0 - out01;
+  if (u_curve.z <= 0.0 || (down < u_layers.x - 0.03 && u_deepMiddle.z <= 0.0)) {
     return vec4(0.0);
   }
   float unit = radius * 0.02;
-  float wobble = getNoise(p / (unit * 5.0) + vec2(u_time * 0.15, 0.0));
+  // Uneven edges: long waves with small bumps on them.
+  float wave = getNoise(p / (unit * 5.0)) - 0.5;
+  float bump = getNoise(p / (unit * 1.1) + 31.7) - 0.5;
+  float bed = u_layers.x + wave * 0.03 + bump * 0.008;
+  float crust = u_layers.y + wave * 0.03 + bump * 0.014;
+  float upper = u_layers.z + wave * 0.025;
+  float lower = u_layers.w + wave * 0.012 + 0.004 * sin(u_time * 0.8 + wave * 6.0);
   float turned = atan(p.y, p.x);
-  // Flat bands, inked where they meet, sinking towards the core.
-  float band = out01 * 11.0 + wobble * 1.3 + u_time * 0.12;
-  float within = fract(band);
-  float near = 1.0 - smoothstep(u_deep.z, 0.6, out01);
-  vec3 colour = mix(vec3(0.05, 0.13, 0.36), vec3(0.17, 0.06, 0.3), near);
-  colour *= 0.85 + 0.3 * step(0.5, fract(band * 0.5));
-  colour *= 1.0 - 0.45 * smoothstep(0.07, 0.0, within);
-  // Bubbles.
-  vec2 cell = floor(p / unit);
-  vec2 spot = fract(p / unit) - 0.5;
-  if (getHash(cell + vec2(2.7, 9.4)) > 0.965) {
-    float size = 0.16 + 0.2 * getHash(cell) + 0.05 * sin(u_time * 2.0 + cell.x);
-    colour = mix(colour, vec3(0.55, 0.8, 1.0), 0.65 * smoothstep(0.09, 0.03, abs(length(spot) - size)));
+  float inner = 1.0 - u_deep.x * (1.0 + 0.02 * sin(turned * 10.0));
+  float shown = max(step(bed, down), u_deepMiddle.z);
+
+  // Slow swirls for the hot rock, quicker ones for the liquid metal.
+  bool isLiquid = down > lower;
+  float speed = isLiquid ? 0.22 : 0.05;
+  vec2 q = p / (unit * (isLiquid ? 3.0 : 4.2));
+  float bend = getNoise(q * 0.7 + vec2(u_time * speed, 3.1));
+  float swirl = getNoise(q + bend * 2.6 - vec2(0.0, u_time * speed));
+
+  vec3 ink = vec3(0.05, 0.03, 0.09);
+  vec3 colour;
+  float top;   // where this layer starts
+  if (down < crust) {
+    // Crust: layered rock, with crystals in it.
+    top = bed;
+    float strata = (down + wave * 0.05 + bump * 0.004) * 80.0;
+    float shade = getHash(vec2(floor(strata), 5.0));
+    colour = shade < 0.3 ? vec3(0.32, 0.2, 0.32) : (shade < 0.6 ? vec3(0.45, 0.29, 0.33) : (shade < 0.85 ? vec3(0.58, 0.4, 0.36) : vec3(0.25, 0.16, 0.3)));
+    colour *= fract(strata) < 0.09 ? 0.55 : 1.0;
+    vec2 cell = floor(p / unit);
+    vec2 spot = abs(fract(p / unit) - 0.5);
+    float pick = getHash(cell + vec2(2.7, 9.4));
+    float gem = spot.x + spot.y * 0.7;
+    if (pick > 0.93 && gem < 0.3) {
+      colour = gem > 0.22 ? ink : (pick > 0.965 ? vec3(0.5, 0.9, 0.85) : vec3(1.0, 0.72, 0.85));
+    }
+  } else if (down < upper) {
+    // Upper mantle: hot rock that slowly flows.
+    top = crust;
+    colour = swirl > 0.62 ? vec3(0.72, 0.2, 0.3) : (swirl > 0.38 ? vec3(0.56, 0.13, 0.28) : vec3(0.4, 0.08, 0.27));
+  } else if (down < lower) {
+    // Lower mantle: hotter still.
+    top = upper;
+    colour = swirl > 0.62 ? vec3(0.95, 0.42, 0.2) : (swirl > 0.38 ? vec3(0.85, 0.28, 0.17) : vec3(0.68, 0.17, 0.19));
+  } else if (down < inner) {
+    // Outer core: liquid metal, lit by the inner core.
+    top = lower;
+    colour = swirl > 0.62 ? vec3(1.0, 0.82, 0.36) : (swirl > 0.38 ? vec3(1.0, 0.64, 0.2) : vec3(0.95, 0.47, 0.14));
+    float fromCore = out01 - u_deep.x;
+    float ray = step(0.0, cos(turned * 14.0) + 0.5 * sin(out01 * 34.0 - u_time * 1.4));
+    colour = mix(colour, vec3(1.0, 0.9, 0.55), ray * 0.4 * exp(-fromCore * 9.0));
+    colour = mix(colour, vec3(1.0, 0.97, 0.8), 0.7 * exp(-fromCore * 26.0));
+  } else {
+    // Inner core: a solid ball of metal crystals.
+    top = inner;
+    // (Cut like a gem: wedges round the middle, each broken at its own depths.)
+    float wedge = floor(turned * 2.8647890 + 9.0);   // 18 of them
+    float cut = floor(out01 / u_deep.x * 3.2 + getHash(vec2(wedge, 3.0)));
+    float facet = getHash(vec2(wedge, cut + 40.0));
+    facet += 0.12 * sin(u_time * 1.3 + facet * 40.0);
+    colour = facet > 0.66 ? vec3(1.0, 0.99, 0.93) : (facet > 0.33 ? vec3(1.0, 0.92, 0.68) : vec3(0.98, 0.82, 0.5));
   }
-  // The core: rays and a glow, then a molten ball with an ink outline.
-  vec3 gold = vec3(1.0, 0.79, 0.3);
-  vec3 ember = vec3(0.95, 0.4, 0.14);
-  float fromCore = max(out01 - u_deep.z, 0.0);
-  float ray = step(0.0, cos(turned * 14.0) + 0.5 * sin(out01 * 34.0 - u_time * 1.4));
-  colour = mix(colour, ember, ray * 0.45 * exp(-fromCore * 6.0));
-  colour = mix(colour, gold, 0.75 * exp(-fromCore * 16.0));
-  float edge = u_deep.z * (1.0 + 0.05 * sin(turned * 10.0 + sin(u_time) * 0.8) + 0.02 * sin(u_time * 1.7));
-  if (out01 < edge) {
-    float melt = getNoise(p / (unit * 1.5) + sin(u_time * 0.3) * 0.4) + 0.5 * (1.0 - out01 / edge);
-    colour = melt > 0.85 ? vec3(1.0, 0.97, 0.86) : (melt > 0.55 ? gold : ember);
-  }
-  if (abs(out01 - edge) * radius < 1.6) {
-    colour = vec3(0.04, 0.03, 0.08);
+  // An ink line where each layer starts, and a little shade under it.
+  float under = (down - top) * radius;
+  colour *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, unit * 0.7, under)) * step(down, inner);
+  if (under < 1.8) {
+    colour = ink;
   }
   return vec4(colour, shown);
 }
@@ -2910,7 +2963,7 @@ function setSwirlRenderer(gl, programs) {
     "u_detail", "u_speed", "u_spin", "u_vortexSpeed", "u_vortex",
     "u_ripples", "u_rippleShape", "u_rippleStrength", "u_breathe", "u_hue", "u_split",
     "u_auroraShape", "u_auroraLook", "u_base", "u_auroraFlow", "u_worldOffset", "u_shimmer", "u_riverFlow",
-    "u_waterGlints", "u_curve", "u_deep", "u_deepMiddle", "u_deepTurn", "u_town0", "u_town1", "u_town2", "u_townBoxes", "u_sun", "u_moon", "u_sunRising", "u_twilight", "u_twilightSpan",
+    "u_waterGlints", "u_curve", "u_deep", "u_layers", "u_deepMiddle", "u_deepTurn", "u_town0", "u_town1", "u_town2", "u_townBoxes", "u_sun", "u_moon", "u_sunRising", "u_twilight", "u_twilightSpan",
   ];
   for (const name of names) {
     swirlState.uniforms[name] = gl.getUniformLocation(program, name);
@@ -3281,9 +3334,9 @@ function getLandscapeBox() {
   const ratio = BG.swirlResolution;
   const pad = 100;
   // The bottom corners reach furthest round, the top ones furthest up. (The
-  // deep hides everything further down than BG.deepFull.)
+  // crust hides everything further down than the lake's bed.)
   const half = screen.width / 2;
-  const deepest = curve.radius * (1 - BG.deepFull);
+  const deepest = curve.radius * (1 - BG.layers.lake - 0.03);
   if (Math.hypot(half, curve.y - view.y) < deepest || view.y > curve.y) {
     return { x: -1e6, y: -1e6, width: 0, height: 0 };
   }
@@ -3764,7 +3817,8 @@ function setCurveUniforms() {
   } else {
     gl.uniform4f(u.u_curve, (curve.x + BG.margin) * ratio, (curve.y + BG.margin) * ratio, curve.scale * ratio, curve.radius * ratio);
   }
-  gl.uniform4f(u.u_deep, BG.deepStart, BG.deepFull, BG.coreRadius, flipState.isFlipped ? -1 : 1);
+  gl.uniform2f(u.u_deep, BG.coreRadius, flipState.isFlipped ? -1 : 1);
+  gl.uniform4f(u.u_layers, BG.layers.lake, BG.layers.crust, BG.layers.upperMantle, BG.layers.lowerMantle);
   if (curve !== null) {
     if (!coreState.isNear) {
       setDeepTurned(curve);

@@ -711,6 +711,9 @@ function setFlightFrame(now) {
     if (typeof setSunPlaced === "function") {
       setSunPlaced();   // (upside-down, where the orb shows depends on the view)
     }
+    if (typeof setLayerShown === "function") {
+      setLayerShown();
+    }
     if (typeof setBackgroundViewFrame === "function") {
       setBackgroundViewFrame();
     }

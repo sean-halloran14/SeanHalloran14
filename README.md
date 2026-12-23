@@ -10,11 +10,12 @@ the Map button (or M) shows them on a map, and clicking one fast travels you str
 `BG.zoom` in `background.js` (0.6) sets how zoomed out everything is. The world is round:
 the landscape is wrapped round a globe that turns as you fly (`BG.curve`: higher = rounder, 0 = flat; add `?curve=0.8` to the address to try one), and
 `BG.farHaze`, `BG.nearHaze`, `BG.footMist` and `BG.treeHaze` how hazy distant things get. Dive down through the
-lake to the globe's glowing core, at any angle, and you come out on the opposite side of the world, where day is
-night, there are no buildings and everything (you too) is upside-down until you come back through (`BG.deepStart`, `BG.coreRadius`). The orb roams freely round the
+lake to the globe's core, through the crust, mantle and outer core, at any angle, and you come out on the opposite side of the world, where day is
+night, there are no buildings and everything (you too) is upside-down until you come back through (`BG.layers`, `BG.coreRadius`). `layers.js` names each layer as you
+enter it. The orb roams freely round the
 screen and the view only pans when it nears an edge; the SH. mark flies it home. No build step.
 
-Files: `index.html`, `styles.css`, `background.js`, `sun.js`, `town.js`, `office.js`, `places.js`, `map.js`, `flight.js`, `extras.js`, `joystick.js`, `zoom.js`, `plain-view.js`, `pointer-effects.js`, `loading.js`, and the project pages in `projects/`.
+Files: `index.html`, `styles.css`, `background.js`, `sun.js`, `town.js`, `office.js`, `places.js`, `map.js`, `flight.js`, `extras.js`, `layers.js`, `joystick.js`, `zoom.js`, `plain-view.js`, `pointer-effects.js`, `loading.js`, and the project pages in `projects/`.
 
 ## Project pages
 
