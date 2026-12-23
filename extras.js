@@ -151,6 +151,9 @@ function getStardustAround(world, reach) {
 
 function setStardustCollected() {
   // Specks the orb flies through go into the meter.
+  if (getOrbDepth() > BG.deepStart) {
+    return;    // the deep hides them
+  }
   const orb = getOrbWorld();
   let gained = 0;
   for (const speck of getStardustAround(orb, EXTRAS.dustReach)) {
@@ -301,6 +304,12 @@ function setHeading() {
     extrasState.headingX = dx / moved;
     extrasState.headingY = dy / moved;
   }
+}
+
+function setExtrasMirrored() {
+  // The orb went through the middle of the globe (flight.js): down is up now.
+  extrasState.headingY = -extrasState.headingY;
+  extrasState.lastOrb = null;
 }
 
 function setExtrasDrawn(context, seconds) {

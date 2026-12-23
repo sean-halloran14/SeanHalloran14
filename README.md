@@ -7,7 +7,11 @@ wheel). Down in the forest by the shore are three places to visit: Trolley Hospi
 work and its projects), James Madison University (what I studied) and a cabin (about me). Go inside
 one to walk around it and look at what's there. The Contents button lists them and flies you there;
 the Map button (or M) shows them on a map, and clicking one fast travels you straight to its door.
-`BG.zoom` in `background.js` (0.6) sets how zoomed out everything is. The orb roams freely round the
+`BG.zoom` in `background.js` (0.6) sets how zoomed out everything is. The world is round:
+the landscape is wrapped round a globe that turns as you fly (`BG.curve`: higher = rounder, 0 = flat; add `?curve=0.8` to the address to try one), and
+`BG.farHaze`, `BG.nearHaze`, `BG.footMist` and `BG.treeHaze` how hazy distant things get. Dive down through the
+lake to the globe's glowing core, at any angle, and you come out on the opposite side of the world, where day is
+night, there are no buildings and everything (you too) is upside-down until you come back through (`BG.deepStart`, `BG.coreRadius`). The orb roams freely round the
 screen and the view only pans when it nears an edge; the SH. mark flies it home. No build step.
 
 Files: `index.html`, `styles.css`, `background.js`, `sun.js`, `town.js`, `office.js`, `places.js`, `map.js`, `flight.js`, `extras.js`, `joystick.js`, `zoom.js`, `plain-view.js`, `pointer-effects.js`, `loading.js`, and the project pages in `projects/`.

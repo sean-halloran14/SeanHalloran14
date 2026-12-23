@@ -378,13 +378,36 @@ function setSunShift(dx, dy) {
   setSunPlaced();
 }
 
+function setSunMirrored(middle) {
+  // The orb went through the middle of the globe (flight.js): its place on
+  // the page is mirrored about it.
+  for (const name of ["y", "fromY", "toY"]) {
+    sunState[name] = 2 * middle - sunState[name];
+  }
+  if (sunState.motionY !== null) {
+    sunState.motionY = 2 * middle - sunState.motionY;
+  }
+}
+
+function getOrbTurn() {
+  // Upside-down past the middle of the globe, like everything else, with a
+  // somersault on the way.
+  if (typeof getIsWorldFlipped !== "function") {
+    return "";
+  }
+  const t = getFlipProgress();
+  const turned = 180 * t * t * (3 - 2 * t);
+  return " rotate(" + (getIsWorldFlipped() ? turned : 180 + turned) + "deg)";
+}
+
 function setSunPlaced() {
   // The canvas is a square box centred on the orb, and so is its glow, which
   // is made once at full size and scaled.
   const half = sunState.boxSize / 2;
-  sunCanvas.style.transform = "translate(" + (sunState.x - half) + "px, " + (sunState.y - half) + "px)";
+  const y = typeof getOrbShownY === "function" ? getOrbShownY(sunState.y) : sunState.y;
+  sunCanvas.style.transform = "translate(" + (sunState.x - half) + "px, " + (y - half) + "px)" + getOrbTurn();
   const glowHalf = SUN.coreRadius * SUN.glowRadius;
-  sunGlow.style.transform = "translate(" + (sunState.x - glowHalf) + "px, " + (sunState.y - glowHalf) + "px)"
+  sunGlow.style.transform = "translate(" + (sunState.x - glowHalf) + "px, " + (y - glowHalf) + "px)"
     + " scale(" + sunState.scale * sunState.breathing + ")";
 }
 
@@ -545,6 +568,9 @@ function setAvatarMotion(seconds) {
   }
   let rawX = (sunState.x - sunState.motionX) / step;
   let rawY = (sunState.y - sunState.motionY) / step;
+  if (typeof getIsWorldFlipped === "function" && getIsWorldFlipped()) {
+    rawX = -rawX;   // it's drawn turned half round (getOrbTurn)
+  }
   const rawSpeed = Math.hypot(rawX, rawY);
   if (rawSpeed > look.maxSpeed) {
     // A layout jump, not a flight.
@@ -1857,9 +1883,10 @@ function getPlanetScreenPoint(index) {
     return null;
   }
   const pageBox = backgroundPage.getBoundingClientRect();
+  const side = typeof getIsWorldFlipped === "function" && getIsWorldFlipped() ? -1 : 1;   // (turned half round)
   return {
-    x: pageBox.left + sunState.x + spot.dx,
-    y: pageBox.top + sunState.y + spot.dy,
+    x: pageBox.left + sunState.x + spot.dx * side,
+    y: pageBox.top + (typeof getOrbShownY === "function" ? getOrbShownY(sunState.y) : sunState.y) + spot.dy * side,
     size: spot.size,
   };
 }

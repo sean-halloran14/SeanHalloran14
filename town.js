@@ -35,10 +35,13 @@
 // glow. Like everything else they come round again each trip round the loop.
 //
 // Each building has its own canvas on the page, in landscape px (the
-// painting's own units), so it zooms with the world.
+// painting's own units), so it zooms with the world. It's drawn flat;
+// background.js stands it on the round world with the landscape
+// (setBackgroundTown), so the canvases themselves only show without WebGL.
 //
 // Uses from background.js: BG, getWorldOrigin, getNearestLoopX, getDayAt,
-// getHeightInDay, getHexColour, getIsPlainView, getIsInsideBuilding. From
+// getHeightInDay, getHexColour, getIsPlainView, getIsInsideBuilding,
+// getFlatPoint, getCurvedPoint, setBackgroundTown. From
 // sun.js: getSunColour, getPlanetItem, getCentrePagePoint. From office.js:
 // setOfficeOpen.
 // =============================================================================
@@ -152,7 +155,8 @@ function setTownPlaces() {
       left: -clearing.halfWidth - 40,
       right: clearing.halfWidth + 40,
       canvas: canvas,
-      context: getScreenContext(canvas),
+      // (Drawn on the processor: sending it on to the live layer is slow otherwise.)
+      context: canvas.getContext("2d", { willReadFrequently: true }),
       zoom: null,
       ratio: null,
       frontPines: null,
@@ -184,8 +188,7 @@ function getTownBase(place) {
   // the loop), and page px per landscape px.
   const origin = getWorldOrigin();
   const scale = BG.zoom;
-  const pageBox = townPage.getBoundingClientRect();
-  const middle = origin.x + window.innerWidth / 2 - pageBox.left;
+  const middle = origin.x + window.innerWidth / 2 + getViewPoint().x;
   const worldX = getNearestLoopX(place.x * scale, middle);
   return {
     x: worldX - origin.x,
@@ -201,27 +204,46 @@ function getPlaceWorldPoint(place) {
 }
 
 function getTownBuildingBox(place) {
-  // A building's box on the screen (client px).
+  // A building's box on the flat landscape (client px): getFlatPoint and
+  // getCurvedPoint go between that and the screen.
   const base = getTownBase(place);
-  const pageBox = townPage.getBoundingClientRect();
+  const view = getViewPoint();
   const half = place.width / 2 * TOWN.size * base.scale;
-  const left = pageBox.left + base.x - half;
-  const bottom = pageBox.top + base.y;
+  const left = base.x - view.x - half;
+  const bottom = base.y - view.y;
   return { left: left, right: left + half * 2, top: bottom - place.height * TOWN.size * base.scale, bottom: bottom };
+}
+
+function getTownPageBoxes() {
+  // Used by background.js: where each place's canvas goes on the flat
+  // landscape (page px), or null while it's off screen or not drawn yet.
+  return townState.places.map(function (place) {
+    if (place.canvas.hidden || place.zoom === null) {
+      return null;
+    }
+    const base = getTownBase(place);
+    return {
+      x: base.x + place.left * base.scale,
+      y: base.y + TOWN.top * base.scale,
+      width: (place.right - place.left) * base.scale,
+      height: (TOWN.bottom - TOWN.top) * base.scale,
+    };
+  });
 }
 
 function getTownBuildingAt(clientX, clientY) {
   // Used by sun.js: the .planet-list index of the building under this
   // point, or null.
-  if (getIsPlainView()) {
+  if (getIsPlainView() || getIsNearCore()) {
     return null;
   }
+  const point = getFlatPoint(clientX, getShownY(clientY));
   for (const place of townState.places) {
     if (place.canvas.hidden) {
       continue;
     }
     const box = getTownBuildingBox(place);
-    if (clientX >= box.left && clientX <= box.right && clientY >= box.top && clientY <= box.bottom) {
+    if (point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom) {
       return place.item;
     }
   }
@@ -235,7 +257,15 @@ function getTownBuildingPoint(item) {
     return null;
   }
   const box = getTownBuildingBox(place);
-  return { x: (box.left + box.right) / 2, y: box.top + 10, size: 0 };
+  return getTownTopPoint(box, -10);
+}
+
+function getTownTopPoint(box, gap) {
+  // The screen point 'gap' px above a building's middle: its roof, or its
+  // feet while the world is upside-down (background.js).
+  const y = getIsWorldFlipped() ? box.bottom + gap : box.top - gap;
+  const point = getCurvedPoint((box.left + box.right) / 2, y);
+  return { x: point.x, y: getShownY(point.y), size: 0 };
 }
 
 function setTownHovered(item) {
@@ -1295,6 +1325,7 @@ function setTownCanvasSize(place) {
 function setTownPlacement(place) {
   // Puts a place's canvas where its building is on the page; returns its
   // base and the canvas's top-left (page px).
+  setTownFlatHidden(place);
   const base = getTownBase(place);
   const left = base.x + place.left * base.scale;
   const top = base.y + TOWN.top * base.scale;
@@ -1326,12 +1357,14 @@ function setTownZoom() {
 function setTownShown(place, placement) {
   // Hides a place's canvas while it's well off screen; returns whether it shows.
   const view = getViewPoint();
-  const screenLeft = placement.left - view.x;
-  const screenTop = placement.top - view.y;
   const width = (place.right - place.left) * placement.base.scale;
   const height = (TOWN.bottom - TOWN.top) * placement.base.scale;
-  const onScreen = screenLeft < window.innerWidth + 50 && screenLeft + width > -50
-    && screenTop < window.innerHeight + 50 && screenTop + height > -50;
+  // (Turned any way round, it's within this far of its middle.)
+  const middle = getCurvedPoint(placement.left + width / 2 - view.x, placement.top + height / 2 - view.y);
+  const reach = Math.hypot(width, height) / 2 + 50;
+  const onScreen = Math.abs(middle.angle) < Math.PI
+    && middle.x > -reach && middle.x < window.innerWidth + reach
+    && middle.y > -reach && middle.y < window.innerHeight + reach;
   if (place.canvas.hidden === onScreen) {
     place.canvas.hidden = !onScreen;
   }
@@ -1359,6 +1392,16 @@ function getTownDue(now) {
     return null;
   }
   return due;
+}
+
+function setTownFlatHidden(place) {
+  // The live layer draws the buildings on the round world, so the flat
+  // canvas mustn't show as well: it would slide off its clearing. (Here, not
+  // in styles.css: a browser may still have an old copy of that.)
+  const visibility = document.body.classList.contains("has-live-background") ? "hidden" : "";
+  if (place.canvas.style.visibility !== visibility) {
+    place.canvas.style.visibility = visibility;
+  }
 }
 
 function setTownPlaceFrame(place, seconds) {
@@ -1406,16 +1449,21 @@ function setTownPlaceFrame(place, seconds) {
   }
   setTownHaze(context);
   setTownNight(context, getTownNight(base));
+  setBackgroundTown(townState.places.indexOf(place), place.canvas);
 }
 
 // ---------- The invitation to go in ----------
 
 function getPlaceAtOrb() {
   // The place whose building the orb is over (or right by), or null.
+  if (getIsNearCore()) {
+    return null;
+  }
   const pageBox = townPage.getBoundingClientRect();
   const orb = getCentrePagePoint();
-  const x = pageBox.left + orb.x;
-  const y = pageBox.top + orb.y;
+  const point = getFlatPoint(pageBox.left + orb.x, pageBox.top + orb.y);
+  const x = point.x;
+  const y = point.y;
   const reach = TOWN.promptReach;
   for (const place of townState.places) {
     if (place.canvas.hidden) {
@@ -1463,9 +1511,10 @@ function setTownPromptPosition() {
     return;
   }
   const box = getTownBuildingBox(townState.promptPlace);
-  const x = Math.min(window.innerWidth - 130, Math.max(130, (box.left + box.right) / 2));
+  const point = getTownTopPoint(box, 12);
+  const x = Math.min(window.innerWidth - 130, Math.max(130, point.x));
   townPrompt.style.left = x + "px";
-  townPrompt.style.top = Math.max(110, box.top - 12) + "px";
+  townPrompt.style.top = Math.max(110, point.y) + "px";
 }
 
 townPrompt.addEventListener("click", function () {

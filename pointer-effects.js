@@ -235,10 +235,10 @@ function setRipple(event) {
   // The click becomes the centre point the background rings and rays pour
   // out of, and sends a gentle wave through the swirls.
   if (typeof setCentrePoint === "function") {
-    setCentrePoint(event.clientX, event.clientY);
+    setCentrePoint(event.clientX, getShownY(event.clientY));   // (the world may be upside-down)
   }
   if (typeof setBackgroundRipple === "function") {
-    setBackgroundRipple(event.clientX, event.clientY);
+    setBackgroundRipple(event.clientX, getShownY(event.clientY));
   }
 
   // While the background swirl layer is animating, the new centre point is

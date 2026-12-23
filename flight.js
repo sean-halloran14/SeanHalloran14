@@ -39,6 +39,8 @@ const FLIGHT = {
   edge: 60,               // the orb never gets closer than this to the page's edge, px
   recentreEdge: 0.3,      // when the view is within this many screens of the page's edge, the world slides back
   cameraEdge: 0.2,        // the view only moves once the orb is within this share of the screen's edge
+  cameraEdgeX: 0.38,      // ...sideways: more, so the orb stays near the top of the globe and the world
+                          // turns below it (background.js, BG.curve)
   cameraTime: 0.22,       // roughly how long the view takes to catch up (s); a spring, so it
                           // eases in and out rather than lurching
   cameraLead: 0.22,       // the view looks this many seconds ahead of a moving orb, so a
@@ -99,6 +101,12 @@ const FLIGHT_KEYS = {
 
 // ---------- Moving the orb ----------
 
+function getSteerY() {
+  // Past the globe's middle the world is upside-down (background.js): up on the
+  // screen is down in the world.
+  return typeof getIsWorldFlipped === "function" && getIsWorldFlipped() ? -1 : 1;
+}
+
 function getIsSteering() {
   // Used by extras.js: is the visitor moving the orb themselves right now
   // (holding to fly, holding a key, or using the wheel)?
@@ -147,8 +155,8 @@ function setOrbMovedBy(dx, dy) {
 }
 
 function setOrbHome() {
-  // Sends the orb back to where it started, world (0, 0) (the SH. mark).
-  setOrbFlownTo(0, 0);
+  // Sends the orb back to where it started (the SH. mark).
+  setOrbFlownTo(0, BG.startHeight * BG.zoom);
 }
 
 function setOrbTeleported(worldX, worldY) {
@@ -156,6 +164,9 @@ function setOrbTeleported(worldX, worldY) {
   // loop nearest it) straight away, the view centred on it. The world
   // slides under the page so the point lands where the orb already is,
   // then the orb steps the last few px (shifts come in whole steps).
+  if (typeof setWorldUpright === "function") {
+    setWorldUpright();
+  }
   const origin = getWorldOrigin();
   const orb = getOrbPagePoint();
   if (typeof getNearestLoopX === "function") {
@@ -189,6 +200,9 @@ function setOrbFlownTo(worldX, worldY) {
   // the SH. mark's home, or a place (places.js). If that's far away, the
   // world slides first so the point is just off screen, then the orb
   // glides the last stretch.
+  if (typeof setWorldUpright === "function") {
+    setWorldUpright();
+  }
   const origin = getWorldOrigin();
   let pageBox = flightPage.getBoundingClientRect();
   const orb = getOrbPagePoint();
@@ -267,6 +281,33 @@ function setWorldRecentred() {
   if (dx !== 0 || dy !== 0) {
     setWorldShift(dx, dy);
   }
+}
+
+function setFlightMirrored() {
+  // The orb went through the middle of the globe (background.js): the orb,
+  // the view and how they're moving become their own mirror image, and the
+  // world is shown upside-down, so it all carries on just as it looked.
+  const middle = setCoreCrossed();
+  if (typeof setSunMirrored === "function") {
+    setSunMirrored(middle);
+  }
+  if (typeof setExtrasMirrored === "function") {
+    setExtrasMirrored();
+  }
+  for (const name of ["vy", "camVY", "movedY", "leadVY", "wheelY", "wheelVY"]) {
+    flightState[name] = -flightState[name];
+  }
+  flightState.camY = 2 * middle - flightState.camY - window.innerHeight;
+  // That may be off the page: slide the world so the view is well inside it.
+  const maxY = Math.max(0, flightPage.offsetHeight - window.innerHeight);
+  const room = window.innerHeight * FLIGHT.recentreEdge;
+  let dy = 0;
+  if (flightState.camY < room || flightState.camY > maxY - room) {
+    const step = getShiftStep();
+    dy = Math.round((flightState.camY - maxY / 2) / step) * step;
+  }
+  setWorldShift(0, dy);
+  setCorePlaced();
 }
 
 // ---------- Holding to fly ----------
@@ -352,7 +393,8 @@ function getHoldVelocity() {
   const pageBox = flightPage.getBoundingClientRect();
   const orb = getOrbPagePoint();
   const dx = flightState.pointerX - pageBox.left - orb.x;
-  const dy = flightState.pointerY - pageBox.top - orb.y;
+  const pointerY = typeof getShownY === "function" ? getShownY(flightState.pointerY) : flightState.pointerY;
+  const dy = pointerY - pageBox.top - orb.y;
   const distance = Math.hypot(dx, dy);
   if (distance < 1) {
     return { x: 0, y: 0, distance: distance };
@@ -411,7 +453,7 @@ function getKeyVelocity() {
     return null;
   }
   const speed = FLIGHT.keySpeed * getSpeedFactor();
-  return { x: x / length * speed, y: y / length * speed };
+  return { x: x / length * speed, y: y / length * speed * getSteerY() };
 }
 
 function setFlightStick(x, y) {
@@ -428,7 +470,7 @@ function getStickVelocity() {
   }
   const length = Math.hypot(flightState.stickX, flightState.stickY);
   const speed = FLIGHT.stickSpeed * Math.pow(push, 1.5) * getSpeedFactor() * getTouchFactor();
-  return { x: flightState.stickX / length * speed, y: flightState.stickY / length * speed };
+  return { x: flightState.stickX / length * speed, y: flightState.stickY / length * speed * getSteerY() };
 }
 
 function setFlightMotion(elapsed) {
@@ -522,7 +564,7 @@ function setWheelFlight(event) {
   }
   // Flown out over the next few frames (setFlightMotion).
   let x = flightState.wheelX + event.deltaX * scale;
-  let y = flightState.wheelY + event.deltaY * scale;
+  let y = flightState.wheelY + event.deltaY * scale * getSteerY();
   const waiting = Math.hypot(x, y);
   if (waiting > FLIGHT.wheelMax) {
     x = x / waiting * FLIGHT.wheelMax;
@@ -554,14 +596,14 @@ function setCameraOnOrb(smooth) {
   }
 }
 
-function getCameraAxisTarget(scroll, onScreen, screenSize, centre) {
+function getCameraAxisTarget(scroll, onScreen, screenSize, centre, edge) {
   // Where the view should scroll to along one axis. The orb roams freely in
   // the middle of the screen; the view only moves to keep it out of the
-  // border (FLIGHT.cameraEdge), or centres it when asked to (centre).
+  // border (edge, a share of the screen), or centres it when asked to (centre).
   if (centre) {
     return scroll + onScreen - screenSize / 2;
   }
-  const border = screenSize * FLIGHT.cameraEdge;
+  const border = screenSize * edge;
   if (onScreen < border) {
     return scroll - (border - onScreen);
   }
@@ -613,8 +655,8 @@ function setCameraFrame(elapsed) {
   flightState.movedY = 0;
   const camX = flightState.camX;
   const camY = flightState.camY;
-  const targetX = getCameraAxisTarget(camX, orbX + leadX - camX, window.innerWidth, centre);
-  const targetY = getCameraAxisTarget(camY, orbY + leadY - camY, window.innerHeight, centre);
+  const targetX = getCameraAxisTarget(camX, orbX + leadX - camX, window.innerWidth, centre, FLIGHT.cameraEdgeX);
+  const targetY = getCameraAxisTarget(camY, orbY + leadY - camY, window.innerHeight, centre, FLIGHT.cameraEdge);
   if (flightState.cameraSnap || flightMotion.matches || elapsed <= 0) {
     flightState.cameraSnap = false;
     flightState.camX = targetX;
@@ -663,6 +705,12 @@ function setFlightFrame(now) {
       setSunFollow();
     }
     setCameraFrame(elapsed);
+    if (typeof setCoreFrame === "function" && setCoreFrame(elapsed)) {
+      setFlightMirrored();
+    }
+    if (typeof setSunPlaced === "function") {
+      setSunPlaced();   // (upside-down, where the orb shows depends on the view)
+    }
     if (typeof setBackgroundViewFrame === "function") {
       setBackgroundViewFrame();
     }

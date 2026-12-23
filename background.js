@@ -208,6 +208,28 @@ const BG = {
   riverSpacing: 0.27,      // how far apart neighbouring ribbons are (in the field's units)
   ribbonCeiling: -400,     // ribbons stay above this height (y, px), tapering out towards it
   ribbonFade: 450,         // how far above the ceiling they reach full width, px
+  // The world is round: the landscape is wrapped round a globe that turns
+  // below the orb as it flies (getCurve). Its radius is a share of the
+  // screen's size, so it looks as round on any screen.
+  startHeight: 460,        // landscape y the orb starts at and flies home to: low enough to see the globe
+  curve: 0.4,              // higher = rounder (a smaller globe), 0 = flat; ?curve=0.8 in the address tries one out
+  curveAcross: 0.36,       // the radius: this share of the screen's width...
+  curveDown: 0.5,          // ...plus this share of its height
+  curveZoom: 0.6,          // how much the globe shrinks when zooming out (0 = not at all, 1 = with everything else)
+  // Depth: the further back something is, the more the sky's colour hazes it (0-1).
+  farHaze: 0.5,            // the far mountains
+  nearHaze: 0.2,           // the nearer range
+  footMist: 0.8,           // mist gathering at the mountains' feet, behind the range in front
+  treeHaze: 0.42,          // the rows of pines furthest back (fading out towards the shore)
+  // The mid-point: the middle of the globe. Diving through it turns the
+  // world upside-down, until the orb comes back through (setCoreFrame).
+  flipTime: 0.9,           // seconds the orb's somersault takes there
+  deepStart: 0.22,         // how far down the lake turns into the glowing deep: from here...
+  deepFull: 0.42,          // ...to here (shares of the way to the middle)
+  nightMargin: 0.25,       // coming out in the night, it's at least this far from dusk and dawn (share of the night)
+  coreRadius: 0.085,       // the core's size (share of the globe's)
+  coreNear: 0.2,           // this near the middle, the orb flies freely round the core (share of the globe's radius)
+  coreInside: 0.1,         // ...and this near, it's going through it: it comes out opposite where it went in
   // The paintings' colours. Order matters (the shader's SPACE, INDIGO, ...).
   paintColours: [
     "#0b0d24",             // SPACE: deep space
@@ -289,6 +311,11 @@ function setZoomedSettings() {
   }
 }
 
+const triedCurve = parseFloat(new URLSearchParams(window.location.search).get("curve"));
+if (triedCurve >= 0) {
+  BG.curve = triedCurve;
+}
+
 setZoomedSettings();
 const BG_START_ZOOM = BG.zoom;  // zoom.js zooms out from here and back
 
@@ -321,6 +348,7 @@ console.info("Background swirl layout: " + swirlSeed + " (pin it with BG.swirlSe
 const swirlState = {
   pending: false,              // true while the graphics card gets the shaders ready
   ready: false,
+  daySkip: 0,                  // how far it was moved on at the globe's core (share of a day; setOppositeDay)
   dayDrift: 0,                 // how far the day has drifted by itself (share of a day; BG.dayDrift)
   paintedDrift: 0,             // ...and how far it had when the landscape was last painted
   gl: null,
@@ -334,6 +362,7 @@ const swirlState = {
   isCovered: false,            // the loading screen is up (loading.js)
   staleTiles: [],              // ...and ones to repaint as the day drifts
   framebuffer: null,
+  townTextures: [],            // the places' buildings (setBackgroundTown)
   composeTexture: null,        // the finished picture, before it's copied to the screen
   screenProgram: null,         // ...which this does
   screenUniforms: {},
@@ -364,6 +393,7 @@ const swirlState = {
   lastFrameTime: 0,
   drawnViewX: null,        // where the view was when the layer was last drawn
   drawnViewY: null,
+  drawnFlip: 1,            // how far the world had turned over then (getFlipProgress)
   frame: 0,
 };
 
@@ -420,6 +450,420 @@ function getViewPoint() {
   }
   const pageBox = backgroundPage.getBoundingClientRect();
   return { x: -pageBox.left, y: -pageBox.top };
+}
+
+// ---------- The mid-point: the world upside-down ----------
+// The mid-point is the middle of the globe: dive down through the lake and its
+// glowing core, and you come out on the opposite side of the world (day here
+// is night there: setCoreLeft), where everything is upside-down. Only the
+// deep is on screen there, and it's drawn the way up it's seen (getDeep), so
+// nothing jumps: the orb and the view swap to the mirror image of where they
+// were (setCoreCrossed), and the finished picture is shown turned over from
+// then on (top to bottom, so right is still right: SCREEN_FRAGMENT_SHADER). A
+// height on the screen and a height in the world's view are swapped with
+// getShownY: for the pointer, the labels and the orb.
+
+const flipState = {
+  isFlipped: false,
+  start: -1e9,             // ms; when it last turned over
+  turn: 0,                 // how far round the inside of the globe has turned on the screen (radians, clockwise)
+  turnX: null,             // where the view was then (landscape px)
+  isThroughCore: false,    // ...by going through the core (no circle spreading then: nothing jumps)
+  x: 0,                    // where on the screen that spreads from, px
+  y: 0,
+};
+
+// Round the core the orb flies freely, in any direction, straight through or
+// past it. The land is hidden down there, so where the orb is in the world is
+// kept as a place round the core instead (screen px and angles), and the
+// world is slid to match once it leaves (setWorldAnchored).
+const coreState = {
+  isNear: false,           // the orb is flying freely round the core
+  x: 0,                    // the orb, measured from the core's middle (screen px)
+  y: 0,
+  worldX: 0,               // the orb last frame (world px)
+  worldY: 0,
+  land: 0,                 // which spot of the surface it's under (landscape px)
+  inside: null,            // since it went into the core: { x, y } the way in (unit), isFlipped, isDay
+  restX: 0,                // how far off its proper place the core is still drawn (screen px)
+  restY: 0,
+  hiding: 0,               // how far the deep covers everything (0-1)
+};
+
+function getIsWorldFlipped() {
+  return flipState.isFlipped;
+}
+
+function getFlipProgress() {
+  // How far the last turn has got (0-1): the orb's somersault, and the circle
+  // that rights the world when it's sent somewhere from the far side.
+  if (BG.flipTime <= 0 || reducedMotion.matches) {
+    return 1;
+  }
+  return Math.min(1, (performance.now() - flipState.start) / (BG.flipTime * 1000));
+}
+
+function getShownY(clientY) {
+  // Where a height in the world's view shows on the screen, and the other
+  // way round (client px).
+  return flipState.isFlipped ? window.innerHeight - clientY : clientY;
+}
+
+function getOrbShownY(pageY) {
+  // Where the orb shows (page px): it swoops across as the circle spreads.
+  const view = getViewPoint();
+  const t = flipState.isThroughCore ? 1 : getFlipProgress();
+  const eased = t * t * (3 - 2 * t);
+  const amount = flipState.isFlipped ? eased : 1 - eased;
+  const y = pageY - view.y;
+  return view.y + y + (window.innerHeight - 2 * y) * amount;
+}
+
+function setWorldFlipped(isFlipped) {
+  if (isFlipped === flipState.isFlipped) {
+    return;
+  }
+  const orb = getCentrePagePoint();
+  const view = getViewPoint();
+  flipState.x = orb.x - view.x;
+  flipState.y = getShownY(orb.y - view.y);
+  flipState.isFlipped = isFlipped;
+  flipState.isThroughCore = false;
+  flipState.start = performance.now();
+  swirlState.drawnViewX = null;   // show it even if nothing moves
+}
+
+function setWorldUpright() {
+  // Used by flight.js when the orb is sent somewhere far off (fast travel,
+  // the SH. mark, a place): it arrives with the world the right way up.
+  setWorldFlipped(false);
+  coreState.isNear = false;
+  coreState.restX = 0;
+  coreState.restY = 0;
+  coreState.hiding = 0;
+  if (swirlState.daySkip !== 0) {
+    setDaySkipped(0);
+  }
+}
+
+function getOrbDepth() {
+  // How far down inside the globe the orb is: 0 at the ground (below 0 above
+  // it), 1 at the middle.
+  const curve = getCurve();
+  if (curve !== null && coreState.isNear) {
+    return 1 - Math.hypot(coreState.x, coreState.y) / curve.radius;
+  }
+  return curve === null ? 0 : 1 - (curve.y - getCentrePagePoint().y) / curve.radius;
+}
+
+function getIsNearCore() {
+  return coreState.isNear;
+}
+
+function getDrawnOrb() {
+  // Where the orb is drawn (page px; it glides to a click).
+  if (typeof sunState !== "undefined" && sunState.hasPosition && !reducedMotion.matches) {
+    return { x: sunState.x, y: sunState.y };
+  }
+  return getCentrePagePoint();
+}
+
+function getAngleBetween(from, to) {
+  // The shorter way round from one angle to another (radians, -pi to pi).
+  const turn = (to - from) % (2 * Math.PI);
+  if (turn > Math.PI) {
+    return turn - 2 * Math.PI;
+  }
+  return turn < -Math.PI ? turn + 2 * Math.PI : turn;
+}
+
+function getCoreShown(curve) {
+  // Where the core's middle is drawn (page px).
+  const side = flipState.isFlipped ? -1 : 1;
+  if (coreState.isNear) {
+    const orb = getDrawnOrb();
+    return { x: orb.x - coreState.x, y: orb.y - coreState.y * side };
+  }
+  return { x: curve.x + coreState.restX, y: curve.y + coreState.restY * side };
+}
+
+function setCorePlaced() {
+  // Remembers where the orb is, to see how far it's moved next frame. (In the
+  // world, as the page slides now and then.)
+  const orb = getDrawnOrb();
+  coreState.worldX = swirlState.origin.x + orb.x;
+  coreState.worldY = swirlState.origin.y + orb.y;
+}
+
+function setCoreZoomed(oldRadius) {
+  const factor = getCurve().radius / oldRadius;
+  coreState.x *= factor;
+  coreState.y *= factor;
+  setCorePlaced();
+}
+
+function setCoreFrame(elapsed) {
+  // Used by flight.js every frame, once the orb and the view have moved:
+  // flies the orb round the core. Returns true when the world has to turn
+  // over (setFlightMirrored), as the orb has gone past the core's middle.
+  const curve = getCurve();
+  if (curve === null || !swirlState.ready) {
+    return false;
+  }
+  const near = curve.radius * BG.coreNear;
+  if (!coreState.isNear) {
+    const fade = Math.exp(-elapsed / 0.25);
+    coreState.restX *= fade;
+    coreState.restY *= fade;
+    coreState.hiding = Math.max(0, coreState.hiding - elapsed / 0.35);
+    if (Math.hypot(coreState.restX, coreState.restY) < 0.2) {
+      coreState.restX = 0;
+      coreState.restY = 0;
+    } else {
+      swirlState.drawnViewX = null;
+    }
+    if (coreState.hiding > 0) {
+      swirlState.drawnViewX = null;
+    }
+    const orb = getDrawnOrb();
+    if (Math.hypot(orb.x - curve.x, curve.y - orb.y) >= near && orb.y < curve.y) {
+      return false;
+    }
+    const middle = getCoreShown(curve);
+    const side = flipState.isFlipped ? -1 : 1;
+    coreState.x = orb.x - middle.x;
+    coreState.y = (orb.y - middle.y) * side;
+    coreState.land = (swirlState.origin.x + curve.x + Math.atan2(orb.x - curve.x, Math.abs(curve.y - orb.y)) * curve.radius) / BG.zoom;
+    coreState.isNear = true;
+    coreState.inside = null;
+    setCorePlaced();
+    return false;
+  }
+  swirlState.drawnViewX = null;   // the core moves even when the view doesn't
+  coreState.hiding = Math.min(1, coreState.hiding + elapsed / 0.35);
+  setCoreFlown(curve);
+  const distance = Math.hypot(coreState.x, coreState.y);
+  const inside = curve.radius * BG.coreInside;
+  if (coreState.inside === null && distance < inside) {
+    const day = coreState.land / BG.dayWidth + BG.dayStart + swirlState.dayDrift;
+    coreState.inside = {
+      x: coreState.x / distance,
+      y: coreState.y / distance,
+      isFlipped: flipState.isFlipped,
+      isDay: day - Math.floor(day) < BG.dayShare,
+    };
+  }
+  if (coreState.inside !== null) {
+    // Past the middle, seen from where it went in? (Not on the very line, so
+    // hovering there doesn't turn it over and over.)
+    const way = coreState.inside;
+    const ahead = (coreState.x * way.x + coreState.y * way.y) / Math.max(1, distance);
+    const isThrough = flipState.isFlipped !== way.isFlipped;
+    if (BG.flipTime > 0 && (isThrough ? ahead > 0.5 : ahead < 0.2)) {
+      return true;
+    }
+    if (distance > inside * 1.05) {
+      setCoreLeft(curve);
+    }
+    return false;
+  }
+  const off = setCoreRighted(curve, elapsed);
+  if ((distance > near * 1.04 && Math.abs(off) < 0.12) || distance > near * 1.4) {
+    setWorldAnchored(curve);
+    coreState.isNear = false;
+    flipState.turnX = null;
+  }
+  return false;
+}
+
+function setCoreFlown(curve) {
+  // Moves the orb round the core by as much as it moved on the page. Further
+  // out, going sideways turns the globe no faster than it does up at the
+  // surface; close to the core it's a straight line.
+  const side = flipState.isFlipped ? -1 : 1;
+  const wasX = coreState.worldX;
+  const wasY = coreState.worldY;
+  setCorePlaced();
+  const dx = coreState.worldX - wasX;
+  const dy = (coreState.worldY - wasY) * side;
+  if (Math.hypot(dx, dy) > Math.hypot(window.innerWidth, window.innerHeight)) {
+    return;   // a layout change, not flight
+  }
+  const distance = Math.max(0.001, Math.hypot(coreState.x, coreState.y));
+  const outX = coreState.x / distance;
+  const outY = coreState.y / distance;
+  const away = dx * outX + dy * outY;
+  let along = dy * outX - dx * outY;   // (clockwise)
+  const angle = Math.atan2(coreState.y, coreState.x);
+  if (coreState.inside === null) {
+    along *= 1 + (distance / curve.radius - 1) * getCoreFar(curve, distance);
+  }
+  coreState.x += outX * away - outY * along;
+  coreState.y += outY * away + outX * along;
+  if (coreState.inside === null) {
+    const turned = getAngleBetween(angle, Math.atan2(coreState.y, coreState.x));
+    coreState.land += side * turned * curve.radius / BG.zoom;
+  }
+}
+
+function getCoreFar(curve, distance) {
+  // 0 at the core, 1 where the orb stops flying freely round it.
+  const from = curve.radius * BG.coreInside;
+  const t = Math.min(1, Math.max(0, (distance - from) / (curve.radius * BG.coreNear - from)));
+  return t * t * (3 - 2 * t);
+}
+
+function setCoreRighted(curve, elapsed) {
+  // Eases the globe round the orb until the ground is straight above or below
+  // it again. Returns the angle still to go.
+  const distance = Math.hypot(coreState.x, coreState.y);
+  const far = getCoreFar(curve, distance);
+  const side = flipState.isFlipped ? -1 : 1;
+  // The core belongs in the middle of the screen; close by, right under (or
+  // over) the orb, so flying straight at it goes through its middle.
+  const across = Math.max(-0.9 * distance, Math.min(0.9 * distance, (getDrawnOrb().x - curve.x) * far));
+  const proper = Math.atan2(-side * Math.sqrt(distance * distance - across * across), across);
+  const angle = Math.atan2(coreState.y, coreState.x);
+  const off = getAngleBetween(angle, proper);
+  const turn = off * (1 - Math.exp(-(2 + 5 * far) * elapsed));
+  coreState.x = Math.cos(angle + turn) * distance;
+  coreState.y = Math.sin(angle + turn) * distance;
+  flipState.turn = (flipState.turn + turn) % (2 * Math.PI);
+  return off - turn;
+}
+
+function setCoreLeft(curve) {
+  // The orb came out of the core. Through it, that's the opposite side of the
+  // world, straight across from where it went in; otherwise as far round as
+  // it went.
+  const way = coreState.inside;
+  const side = flipState.isFlipped ? -1 : 1;
+  const turned = getAngleBetween(Math.atan2(way.y, way.x), Math.atan2(coreState.y, coreState.x));
+  coreState.inside = null;
+  if (flipState.isFlipped === way.isFlipped) {
+    coreState.land += side * turned * curve.radius / BG.zoom;
+    return;
+  }
+  const slant = getAngleBetween(Math.PI, turned);
+  coreState.land += -side * BG.dayWidth / 2 + side * slant * curve.radius / BG.zoom;
+  // The new land is painted a bit at a time on the way up.
+  setWorldAnchored(curve);
+  setOppositeDay(way.isDay);
+}
+
+function setWorldAnchored(curve) {
+  // Slides the world under the page so the orb is where it should be in it,
+  // leaving everything on the page where it is. (In whole steps; the few px
+  // left over fade away: restX, restY.)
+  const orb = getDrawnOrb();
+  const distance = Math.hypot(coreState.x, coreState.y);
+  const across = Math.max(-0.9 * distance, Math.min(0.9 * distance, orb.x - curve.x));
+  const up = Math.sqrt(distance * distance - across * across);
+  const x = coreState.land * BG.zoom - Math.atan2(across, up) * curve.radius - curve.x;
+  const y = BG.clearingFloor * BG.zoom + curve.radius - orb.y - up;
+  const step = getShiftStep();
+  const dx = Math.round((x - swirlState.origin.x) / step) * step;
+  const dy = Math.round((y - swirlState.origin.y) / step) * step;
+  const shown = getCoreShown(curve);
+  swirlState.origin.x += dx;
+  swirlState.origin.y += dy;
+  if (dx !== 0 || dy !== 0) {
+    setTerrainShifted(Math.round(dx * BG.swirlResolution), Math.round(dy * BG.swirlResolution));
+    setWorldUniform();
+  }
+  setCorePlaced();
+  const placed = getCurve();
+  coreState.restX = shown.x - placed.x;
+  coreState.restY = (shown.y - placed.y) * (flipState.isFlipped ? -1 : 1);
+}
+
+function setCoreCrossed() {
+  // Turns the world over in the core. Returns the page y everything that
+  // moves with the orb is mirrored about (flight.js).
+  const middle = getCentrePagePoint().y;
+  flipState.isFlipped = !flipState.isFlipped;
+  flipState.isThroughCore = true;
+  flipState.start = performance.now();
+  swirlState.drawnViewX = null;
+  return middle;
+}
+
+function setDaySkipped(skip) {
+  // Moves the time of day on by this much (share of a day) from what it
+  // would be by itself.
+  swirlState.dayDrift += skip - swirlState.daySkip;
+  swirlState.daySkip = skip;
+  swirlState.paintedDrift = swirlState.dayDrift;
+  swirlState.staleTiles = getTerrainTiles(0, 0, swirlState.canvasWidth, swirlState.canvasHeight);
+}
+
+function setOppositeDay(wasDay) {
+  // On the opposite side of the world it's night if it was day, and day if it
+  // was night. Half way round is half a day away, so it mostly is by itself.
+  // (The day is longer than the night, BG.dayShare, so near sunrise or sunset
+  // it might not be: the day is then moved on until it is, and back again on
+  // the way back.)
+  setDaySkipped(0);
+  // The nearest time that's well into the night, or in the day.
+  const night = 1 - BG.dayShare;
+  const from = wasDay ? BG.dayShare + night * BG.nightMargin : 0;
+  const to = wasDay ? 1 - night * BG.nightMargin : BG.dayShare;
+  const day = getDayAt(getDrawnOrb().x);
+  if (day < from || day > to) {
+    const later = (from - day + 1) % 1;
+    const earlier = (day - to + 1) % 1;
+    setDaySkipped(later < earlier ? later : -earlier);
+  }
+}
+
+// ---------- The globe ----------
+
+function getCurve() {
+  // The globe the landscape is wrapped round, for where the view is now (page
+  // px): its middle (x, y), its radius out to the buildings' feet, and
+  // 'scale', the radius at which the landscape is neither stretched nor
+  // squeezed sideways. Null = flat (BG.curve 0, or no WebGL).
+  if (BG.curve <= 0 || !swirlState.gl) {
+    return null;
+  }
+  const view = getViewPoint();
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const surface = BG.clearingFloor * BG.zoom - getWorldOrigin().y;
+  const below = view.y + height - surface;   // how much of the screen is below the ground
+  const radius = (BG.curveAcross * width + BG.curveDown * height)
+    * Math.pow(BG.zoom / BG_START_ZOOM, BG.curveZoom) / BG.curve;
+  // High above the ground (further than the buildings reach) the sky isn't
+  // stretched any more for being further out.
+  const above = Math.max(0, -below - 320 * BG.zoom);
+  return { x: view.x + width / 2, y: surface + radius, radius: radius, scale: radius + above };
+}
+
+function getFlatPoint(clientX, clientY) {
+  // Which point of the flat landscape shows at a point on the screen (both
+  // client px), and the angle it's turned by there (radians, clockwise). The
+  // same sum as in SWIRL_FRAGMENT_SHADER.
+  const curve = getCurve();
+  if (curve === null) {
+    return { x: clientX, y: clientY, angle: 0 };
+  }
+  const view = getViewPoint();
+  const dx = clientX + view.x - curve.x;
+  const up = curve.y - clientY - view.y;
+  const angle = Math.atan2(dx, up);
+  return { x: curve.x + angle * curve.scale - view.x, y: curve.y - Math.hypot(dx, up) - view.y, angle: angle };
+}
+
+function getCurvedPoint(clientX, clientY) {
+  // The other way round: where a point of the flat landscape shows.
+  const curve = getCurve();
+  if (curve === null) {
+    return { x: clientX, y: clientY, angle: 0 };
+  }
+  const view = getViewPoint();
+  const angle = (clientX + view.x - curve.x) / curve.scale;
+  const out = curve.y - clientY - view.y;
+  return { x: curve.x + Math.sin(angle) * out - view.x, y: curve.y - Math.cos(angle) * out - view.y, angle: angle };
 }
 
 function getSeconds() {
@@ -1129,6 +1573,14 @@ uniform vec4 u_sun;           // the sun: x, y, radius (canvas pixels), height (
 uniform vec4 u_moon;          // the moon: x, y, radius (canvas pixels), how much it's up (0-1)
 uniform float u_sunRising;    // 1 in the morning half of the day (sunrise), 0 in the evening half (sunset)
 uniform vec3 u_twilight;      // how strong: sunrise/sunset flush (0-1), sky glow (0-1), night (0-1)
+uniform vec4 u_curve;         // the globe: its middle (x, y), the radius drawn at true width (canvas px; 0 = flat), its radius
+uniform vec4 u_deep;          // where the deep starts and is full, the core's size (shares of the globe's radius), -1 = shown upside-down
+uniform vec3 u_deepMiddle;    // the core's middle (x, y, canvas px), how far the deep covers everything (0-1)
+uniform vec2 u_deepTurn;      // how far round the globe has turned (its cosine and sine)
+uniform sampler2D u_town0;    // the places' buildings (town.js), standing on the landscape...
+uniform sampler2D u_town1;
+uniform sampler2D u_town2;
+uniform vec4 u_townBoxes[3];  // ...and where: x, y, width, height (canvas px; width 0 = not on screen)
 uniform float u_twilightSpan; // how far from the horizon (in sun heights) the sunrise/sunset colours reach
 
 float getHash(vec2 p) {
@@ -1148,6 +1600,62 @@ float getNoise(vec2 p) {
   )) * 43758.5453);
   vec2 across = mix(corners.xz, corners.yw, u.x);
   return mix(across.x, across.y, u.y);
+}
+
+vec4 getDeep(vec2 fromMiddle) {
+  // Inside the globe: dark water in slow rings round a glowing core. Alpha is
+  // how much of it shows. Drawn the way up it's seen on the screen, so nothing
+  // jumps when the world turns over there (setCoreCrossed), and turned with
+  // the surface (setDeepTurned).
+  float radius = u_curve.w;
+  vec2 p = vec2(fromMiddle.x, fromMiddle.y * u_deep.w);
+  p = vec2(p.x * u_deepTurn.x + p.y * u_deepTurn.y, p.y * u_deepTurn.x - p.x * u_deepTurn.y);
+  float out01 = length(p) / radius;
+  float shown = max(smoothstep(u_deep.x, u_deep.y, 1.0 - out01), u_deepMiddle.z);
+  if (u_curve.z <= 0.0 || shown <= 0.0) {
+    return vec4(0.0);
+  }
+  float unit = radius * 0.02;
+  float wobble = getNoise(p / (unit * 5.0) + vec2(u_time * 0.15, 0.0));
+  float turned = atan(p.y, p.x);
+  // Flat bands, inked where they meet, sinking towards the core.
+  float band = out01 * 11.0 + wobble * 1.3 + u_time * 0.12;
+  float within = fract(band);
+  float near = 1.0 - smoothstep(u_deep.z, 0.6, out01);
+  vec3 colour = mix(vec3(0.05, 0.13, 0.36), vec3(0.17, 0.06, 0.3), near);
+  colour *= 0.85 + 0.3 * step(0.5, fract(band * 0.5));
+  colour *= 1.0 - 0.45 * smoothstep(0.07, 0.0, within);
+  // Bubbles.
+  vec2 cell = floor(p / unit);
+  vec2 spot = fract(p / unit) - 0.5;
+  if (getHash(cell + vec2(2.7, 9.4)) > 0.965) {
+    float size = 0.16 + 0.2 * getHash(cell) + 0.05 * sin(u_time * 2.0 + cell.x);
+    colour = mix(colour, vec3(0.55, 0.8, 1.0), 0.65 * smoothstep(0.09, 0.03, abs(length(spot) - size)));
+  }
+  // The core: rays and a glow, then a molten ball with an ink outline.
+  vec3 gold = vec3(1.0, 0.79, 0.3);
+  vec3 ember = vec3(0.95, 0.4, 0.14);
+  float fromCore = max(out01 - u_deep.z, 0.0);
+  float ray = step(0.0, cos(turned * 14.0) + 0.5 * sin(out01 * 34.0 - u_time * 1.4));
+  colour = mix(colour, ember, ray * 0.45 * exp(-fromCore * 6.0));
+  colour = mix(colour, gold, 0.75 * exp(-fromCore * 16.0));
+  float edge = u_deep.z * (1.0 + 0.05 * sin(turned * 10.0 + sin(u_time) * 0.8) + 0.02 * sin(u_time * 1.7));
+  if (out01 < edge) {
+    float melt = getNoise(p / (unit * 1.5) + sin(u_time * 0.3) * 0.4) + 0.5 * (1.0 - out01 / edge);
+    colour = melt > 0.85 ? vec3(1.0, 0.97, 0.86) : (melt > 0.55 ? gold : ember);
+  }
+  if (abs(out01 - edge) * radius < 1.6) {
+    colour = vec3(0.04, 0.03, 0.08);
+  }
+  return vec4(colour, shown);
+}
+
+vec4 getTownIn(sampler2D town, vec4 box, vec2 p) {
+  // One place's buildings at a point of the flat landscape (clear outside).
+  vec2 uv = (p - box.xy) / max(box.zw, vec2(0.001));
+  vec4 colour = texture2D(town, clamp(uv, 0.0, 1.0));
+  bool isInside = box.z > 0.0 && uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0;
+  return isInside ? colour : vec4(0.0);
 }
 
 float getCurtainSway(vec2 p, float fk) {
@@ -1285,19 +1793,28 @@ void main() {
   // a sky ribbon (0.2-0.7, with its flow direction) or water (0.9). The
   // sky's bands flow like curtains and brighten where the curtains pass; the
   // land holds still; water glints. Then the rings and rays sit on top.
-  vec4 stillSample = texture2D(u_base, clamp(position / u_size, 0.0, 1.0));
+  // The world is round: 'ground' is the point of the flat landscape seen here
+  // (as getFlatPoint). What kind of thing it is comes from the nearest pixel:
+  // blending two kinds would make a third.
+  vec2 ground = position;
+  if (u_curve.z > 0.0) {
+    vec2 fromGlobe = vec2(position.x - u_curve.x, u_curve.y - position.y);
+    ground = vec2(u_curve.x + atan(fromGlobe.x, fromGlobe.y) * u_curve.z, u_curve.y - length(fromGlobe));
+  }
+  vec4 stillSample = texture2D(u_base, clamp(ground / u_size, 0.0, 1.0));
+  stillSample.a = texture2D(u_base, clamp((floor(ground) + 0.5) / u_size, 0.0, 1.0)).a;
   bool isSky = stillSample.a > 0.08 && stillSample.a < 0.8;
   bool isWater = stillSample.a >= 0.8;
-  vec2 basePosition = position;
+  vec2 basePosition = ground;
   if (isSky) {
-    basePosition = position + getAuroraFlow(position + u_worldOffset);
+    basePosition = ground + getAuroraFlow(ground + u_worldOffset);
   }
   vec4 baseSample = texture2D(u_base, clamp(basePosition / u_size, 0.0, 1.0));
   // The sway never reaches across onto the land (that would smear the
   // skyline into the sky).
   if (!isSky || baseSample.a < 0.08 || baseSample.a >= 0.8) {
     baseSample = stillSample;
-    basePosition = position;
+    basePosition = ground;
   }
   vec3 background = baseSample.rgb;
   // Sky ribbons: stars stream along each one's flow (its direction comes
@@ -1421,6 +1938,16 @@ void main() {
       }
     }
   }
+  // The buildings (they come with their own light).
+  vec4 town = getTownIn(u_town0, u_townBoxes[0], ground);
+  town += getTownIn(u_town1, u_townBoxes[1], ground) * (1.0 - town.a);
+  town += getTownIn(u_town2, u_townBoxes[2], ground) * (1.0 - town.a);
+  background = town.rgb + background * (1.0 - town.a);
+  // The deep hides the rings and rays too.
+  vec4 deep = getDeep(position - u_deepMiddle.xy);
+  background = mix(background, deep.rgb, deep.a);
+  rgb *= 1.0 - deep.a;
+  alpha *= 1.0 - deep.a;
   gl_FragColor = vec4(rgb + background * (1.0 - alpha), 1.0);
 }
 `;
@@ -1438,6 +1965,7 @@ uniform vec3 u_paint[17];
 uniform vec4 u_land;          // ribbon size (px), ribbon half-width (px), ribbon ceiling (y px), ribbon fade (px)
 uniform float u_riverSpacing; // field units between neighbouring ribbons
 uniform vec4 u_layout;        // horizon (y px), shore (y px), scene width (px), valley width (px)
+uniform vec4 u_depth;         // haze: far range, near range, mist at their feet, furthest trees (0-1)
 uniform vec4 u_ranges;        // far range height, near range height, hill height, tree spacing (px)
 uniform vec3 u_probe;         // river map mode (getRiverProbe): landscape x, y of the corner, px per pixel (0 = off)
 uniform vec3 u_day;           // landscape px per day, where x = 0 sits in the day, share of the day the sun is up
@@ -1884,7 +2412,7 @@ vec3 getMountain(vec2 w, float top, float slope, float height, vec3 mood, float 
     colour = rockLit;
   }
   vec3 mist = getSkyBand(150.0, mood);
-  colour = mix(colour, mist, smoothstep(height * 0.5, height * 1.2, depth) * 0.55);
+  colour = mix(colour, mist, smoothstep(height * 0.3, height * 1.1, depth) * u_depth.z);
 
   if (depth < 1.3 * u_world.z * sqrt(1.0 + slope * slope)) {
     ink = 1.0;
@@ -1982,13 +2510,14 @@ vec4 getTrees(vec2 w, float hillTop, float sunX, vec3 mood) {
       if (fromRiver >= 0.0 && getIsCleared(vec2(x, base), random.w * 90.0, 1.0) < 0.5) {
         frontBase = base;
         hit = 1.0;
-        colour = mix(PINE, haze, 0.3 * exp(-row * 0.6));
+        colour = PINE;
         if (dx * sign(sunX - x) > halfWidth * 0.3) {
           colour = mix(colour, lightTint, 0.55);
         }
         if (halfWidth - abs(dx) < u_world.z * 1.1 || (tier < 0.05 && t > 0.08)) {
           colour = INK;
         }
+        colour = mix(colour, haze, u_depth.w * exp(-row * 0.4));
       }
     }
   }
@@ -2114,9 +2643,9 @@ vec4 getLand(vec2 w) {
   float slope = 0.0;
   for (int i = 0; i < COUNT(5); i++) {
     if (i == 3) {
-      range = vec4(tops.y, u_ranges.y, 0.1, 1.0);     // the near range
+      range = vec4(tops.y, u_ranges.y, u_depth.y, 1.0);     // the near range
       if (w.y < tops.y) {
-        range = vec4(tops.x, u_ranges.x, 0.3, 0.0);   // the far one
+        range = vec4(tops.x, u_ranges.x, u_depth.x, 0.0);   // the far one
       }
     }
     float side = i == 3 ? -1.0 : (i == 4 ? 1.0 : 0.0);
@@ -2244,8 +2773,17 @@ precision mediump float;
 uniform sampler2D u_picture;
 uniform vec2 u_corner;        // the screen's bottom-left corner in the picture (0-1)
 uniform vec2 u_pixel;         // one screen px in the picture (0-1)
+uniform vec4 u_flip;          // the world turning over: spreads from x, y, how far so far (px), 1 = to upside-down
+uniform float u_flipSum;      // a height and its mirror image add up to this (px)
 void main() {
-  gl_FragColor = texture2D(u_picture, u_corner + gl_FragCoord.xy * u_pixel);
+  vec2 point = gl_FragCoord.xy;
+  float edge = length(point - u_flip.xy) - u_flip.z;
+  if ((edge < 0.0) == (u_flip.w > 0.5)) {
+    point.y = u_flipSum - point.y;
+  }
+  gl_FragColor = texture2D(u_picture, u_corner + point * u_pixel);
+  // A bright rim where it's turning over.
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0, 0.93, 0.75), 0.85 * smoothstep(9.0, 2.0, abs(edge)));
 }
 `;
 
@@ -2372,7 +2910,7 @@ function setSwirlRenderer(gl, programs) {
     "u_detail", "u_speed", "u_spin", "u_vortexSpeed", "u_vortex",
     "u_ripples", "u_rippleShape", "u_rippleStrength", "u_breathe", "u_hue", "u_split",
     "u_auroraShape", "u_auroraLook", "u_base", "u_auroraFlow", "u_worldOffset", "u_shimmer", "u_riverFlow",
-    "u_waterGlints", "u_sun", "u_moon", "u_sunRising", "u_twilight", "u_twilightSpan",
+    "u_waterGlints", "u_curve", "u_deep", "u_deepMiddle", "u_deepTurn", "u_town0", "u_town1", "u_town2", "u_townBoxes", "u_sun", "u_moon", "u_sunRising", "u_twilight", "u_twilightSpan",
   ];
   for (const name of names) {
     swirlState.uniforms[name] = gl.getUniformLocation(program, name);
@@ -2404,10 +2942,15 @@ function setTerrainRenderer(gl, programs) {
   // and a framebuffer to draw into them.
   const screen = programs.screen;
   swirlState.screenProgram = screen;
-  for (const name of ["u_picture", "u_corner", "u_pixel"]) {
+  for (const name of ["u_picture", "u_corner", "u_pixel", "u_flip", "u_flipSum"]) {
     swirlState.screenUniforms[name] = gl.getUniformLocation(screen, name);
   }
   swirlState.composeTexture = getTerrainTexture(gl);
+  swirlState.townTextures = [getTerrainTexture(gl), getTerrainTexture(gl), getTerrainTexture(gl)];
+  for (const texture of swirlState.townTextures) {
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  }
   swirlState.terrainPrograms = [programs.sky, programs.mountains, programs.forest];
   swirlState.copyProgram = programs.copy;
   swirlState.terrainTextures = [getTerrainTexture(gl), getTerrainTexture(gl)];
@@ -2542,9 +3085,15 @@ function getRiverProbe(pageX, pageY) {
   if (!gl || !swirlState.ready) {
     return null;
   }
+  if (getOrbDepth() > 0) {
+    return { inRiver: false, strength: 0, flowX: 0, flowY: 0, acrossX: 0, acrossY: 0, offset: 0 };   // none under the ground
+  }
   const step = 30;
-  const x = (swirlState.origin.x + pageX) / BG.zoom;
-  const y = (swirlState.origin.y + pageY) / BG.zoom;
+  // (The point of the flat landscape that shows there on the globe.)
+  const view = getViewPoint();
+  const flat = getFlatPoint(pageX - view.x, pageY - view.y);
+  const x = (swirlState.origin.x + flat.x + view.x) / BG.zoom;
+  const y = (swirlState.origin.y + flat.y + view.y) / BG.zoom;
   const extent = (RIVER_MAP.size - 1) * RIVER_MAP.spacing;
   const edge = extent * RIVER_MAP.margin;
   if (!riverMap.ready || x < riverMap.x + edge || y < riverMap.y + edge || x > riverMap.x + extent - edge || y > riverMap.y + extent - edge) {
@@ -2571,15 +3120,18 @@ function getRiverProbe(pageX, pageY) {
   if (distance > width) {
     return result;
   }
-  // The river runs along the field's contour: across its slope.
+  // The river runs along the field's contour: across its slope (turned the
+  // way the globe turns the landscape there).
+  const acrossX = (slopeX * Math.cos(flat.angle) - slopeY * Math.sin(flat.angle)) / slope;
+  const acrossY = (slopeX * Math.sin(flat.angle) + slopeY * Math.cos(flat.angle)) / slope;
   result.inRiver = true;
   result.strength = 1 - distance / width;
-  result.flowX = -slopeY / slope;
-  result.flowY = slopeX / slope;
+  result.flowX = -acrossY;
+  result.flowY = acrossX;
   // Which way is across the stream, and how far (page px, signed) the
   // point is from its middle along that direction.
-  result.acrossX = slopeX / slope;
-  result.acrossY = slopeY / slope;
+  result.acrossX = acrossX;
+  result.acrossY = acrossY;
   result.offset = (values[0] - 0.5) / (slope / step) * BG.zoom;
   return result;
 }
@@ -2592,10 +3144,12 @@ function getWorldOrigin() {
 }
 
 function setWorldOriginStart() {
-  // The page's middle starts at world (0, 0).
+  // The page's middle starts at x 0, BG.startHeight down the landscape. (At
+  // 0 behind the project game, whose heading needs the plain sky.)
   if (swirlState.origin === null) {
     const pageBox = backgroundPage.getBoundingClientRect();
-    swirlState.origin = { x: -pageBox.width / 2, y: -pageBox.height / 2 };
+    const startHeight = document.querySelector(".game-page") ? 0 : BG.startHeight;
+    swirlState.origin = { x: -pageBox.width / 2, y: startHeight * BG.zoom - pageBox.height / 2 };
   }
 }
 
@@ -2640,6 +3194,7 @@ function setTerrainUniforms(program) {
   gl.uniform4fv(getTerrainUniform(program, "u_clearings"), new Float32Array(clearings));
   gl.uniform4fv(getTerrainUniform(program, "u_clearingFronts"), new Float32Array(fronts));
   gl.uniform4f(getTerrainUniform(program, "u_layout"), BG.horizon, BG.shoreLevel, BG.sceneWidth, BG.valleyWidth);
+  gl.uniform4f(getTerrainUniform(program, "u_depth"), BG.farHaze, BG.nearHaze, BG.footMist, BG.treeHaze);
   gl.uniform4f(getTerrainUniform(program, "u_ranges"), BG.farHeight, BG.midHeight, BG.hillHeight, BG.treeSpacing);
   // The landscape is measured in its own px: world px divided by the zoom,
   // so zooming out shows more of it.
@@ -2711,6 +3266,39 @@ function getScreenSize() {
   };
 }
 
+function getLandscapeBox() {
+  // The part of the flat landscape that shows on the globe, and a little
+  // round it for the sky's sway (canvas px).
+  const curve = getCurve();
+  if (curve === null) {
+    return getViewBox(BG.margin);
+  }
+  if (coreState.isNear) {
+    return { x: -1e6, y: -1e6, width: 0, height: 0 };   // only the deep is on screen
+  }
+  const view = getViewPoint();
+  const screen = getScreenSize();
+  const ratio = BG.swirlResolution;
+  const pad = 100;
+  // The bottom corners reach furthest round, the top ones furthest up. (The
+  // deep hides everything further down than BG.deepFull.)
+  const half = screen.width / 2;
+  const deepest = curve.radius * (1 - BG.deepFull);
+  if (Math.hypot(half, curve.y - view.y) < deepest || view.y > curve.y) {
+    return { x: -1e6, y: -1e6, width: 0, height: 0 };
+  }
+  const up = Math.max(1, curve.y - view.y - screen.height, Math.sqrt(Math.max(0, deepest * deepest - half * half)));
+  const reach = Math.max(half, Math.atan2(half, up) * curve.scale) + pad;
+  const top = curve.y - Math.hypot(half, curve.y - view.y) - pad;
+  const bottom = Math.min(view.y + screen.height, curve.y - deepest) + pad;
+  return {
+    x: (curve.x - reach + BG.margin) * ratio,
+    y: (top + BG.margin) * ratio,
+    width: 2 * reach * ratio,
+    height: (bottom - top) * ratio,
+  };
+}
+
 function getViewBox(pad) {
   // The part of the picture on screen, and pad page px round it (canvas px).
   const view = getViewPoint();
@@ -2729,7 +3317,7 @@ function setTerrainPainted(newTiles, oldTiles) {
   if (swirlState.unpaintedTiles.length === 0 && (oldTiles === 0 || swirlState.staleTiles.length === 0)) {
     return;
   }
-  const box = getViewBox(BG.margin);   // the live warp reaches a little way off screen
+  const box = getLandscapeBox();
   const painting = [];
   const waiting = [];
   for (const tile of swirlState.unpaintedTiles) {
@@ -2880,6 +3468,8 @@ function setBackgroundZoom(zoom) {
   if (!isFinite(factor) || Math.abs(factor - 1) < 0.000001) {
     return 1;
   }
+  const depth = getOrbDepth();
+  const oldRadius = coreState.isNear ? getCurve().radius : 0;
   for (const name of ZOOMED_SETTINGS) {
     BG[name] = BG[name] * factor;
   }
@@ -2888,6 +3478,14 @@ function setBackgroundZoom(zoom) {
   const orb = getCentrePagePoint();
   swirlState.origin.x = (swirlState.origin.x + orb.x) * factor - orb.x;
   swirlState.origin.y = (swirlState.origin.y + orb.y) * factor - orb.y;
+  if (coreState.isNear) {
+    setCoreZoomed(oldRadius);
+  } else if (depth > 0) {
+    // Under the ground, it stays the same share of the way to the middle
+    // (the globe doesn't shrink as fast as everything else: BG.curveZoom).
+    const curve = getCurve();
+    swirlState.origin.y -= orb.y - (curve.y - (1 - depth) * curve.radius);
+  }
   const centre = swirlState.centre;
   for (const ring of swirlState.rings) {
     ring.x = centre.x + (ring.x - centre.x) * factor;
@@ -3000,7 +3598,7 @@ function setDayDrift(seconds) {
   if (reducedMotion.matches) {
     return;
   }
-  swirlState.dayDrift = seconds / BG.dayDrift;
+  swirlState.dayDrift = seconds / BG.dayDrift + swirlState.daySkip;
   if (Math.abs(swirlState.dayDrift - swirlState.paintedDrift) > BG.dayRepaint) {
     swirlState.paintedDrift = swirlState.dayDrift;
     swirlState.staleTiles = getTerrainTiles(0, 0, swirlState.canvasWidth, swirlState.canvasHeight);
@@ -3059,13 +3657,21 @@ function setSunUniform() {
   swirlState.gl.uniform1f(swirlState.uniforms.u_twilightSpan, BG.twilightSpan);
   const canvasX = (screenX - pageBox.left + BG.margin) * BG.swirlResolution;
   const originY = getWorldOrigin().y;
-  const getCanvasY = function (rise) {
+  const curve = getCurve();
+  const getCanvasY = function (rise, x) {
     const landscapeY = BG.sunLow + (BG.sunHigh - BG.sunLow) * rise;
-    return (landscapeY * BG.zoom - originY + BG.margin) * BG.swirlResolution;
+    let y = landscapeY * BG.zoom - originY;
+    if (curve !== null) {
+      // That height above the globe, so they set behind its curve.
+      const away = x - width / 2;
+      const out = curve.y - y;
+      y = curve.y - Math.sqrt(Math.max(0, out * out - away * away));
+    }
+    return (y + BG.margin) * BG.swirlResolution;
   };
   swirlState.gl.uniform4f(
     swirlState.uniforms.u_sun,
-    canvasX, getCanvasY(height), BG.sunRadius * BG.zoom * BG.swirlResolution, height
+    canvasX, getCanvasY(height, screenX), BG.sunRadius * BG.zoom * BG.swirlResolution, height
   );
   // The moon: over the middle of the night side, up all night and a little
   // either side of it (BG.moonOverlap).
@@ -3077,7 +3683,7 @@ function setSunUniform() {
   swirlState.gl.uniform4f(
     swirlState.uniforms.u_moon,
     (moonScreenX - pageBox.left + BG.margin) * BG.swirlResolution,
-    getCanvasY(moonHeight),
+    getCanvasY(moonHeight, moonScreenX),
     BG.moonRadius * BG.zoom * BG.swirlResolution,
     moonUp * moonUp * (3 - 2 * moonUp)
   );
@@ -3120,6 +3726,70 @@ function setSwirlSourceSent(seconds) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, swirlState.sourceCanvas);
 }
 
+function setBackgroundTown(slot, canvas) {
+  // Used by town.js: a place's buildings have been drawn afresh, so send them
+  // to the graphics card, which stands them on the globe.
+  const gl = swirlState.gl;
+  if (!gl || slot >= swirlState.townTextures.length) {
+    return;
+  }
+  gl.activeTexture(gl.TEXTURE3 + slot);
+  gl.bindTexture(gl.TEXTURE_2D, swirlState.townTextures[slot]);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+  gl.activeTexture(gl.TEXTURE0);
+}
+
+function setDeepTurned(curve) {
+  // The globe turns under the view as the orb flies round it: the inside (the
+  // core, its rays, the bubbles) turns by the same angle as the surface.
+  const x = (getWorldOrigin().x + curve.x) / BG.zoom;   // landscape px, so zooming doesn't turn it
+  const moved = flipState.turnX === null ? 0 : x - flipState.turnX;
+  flipState.turnX = x;
+  if (Math.abs(moved) > BG.dayWidth / 8) {
+    return;   // sent somewhere, or through the core: not flown round
+  }
+  // (Seen upside-down, it turns the other way.)
+  const side = flipState.isFlipped ? -1 : 1;
+  flipState.turn = (flipState.turn - side * moved * BG.zoom / curve.radius) % (2 * Math.PI);
+}
+
+function setCurveUniforms() {
+  // The globe, and where the buildings stand on the flat landscape.
+  const gl = swirlState.gl;
+  const u = swirlState.uniforms;
+  const ratio = BG.swirlResolution;
+  const curve = getCurve();
+  if (curve === null) {
+    gl.uniform4f(u.u_curve, 0, 0, 0, 1);
+  } else {
+    gl.uniform4f(u.u_curve, (curve.x + BG.margin) * ratio, (curve.y + BG.margin) * ratio, curve.scale * ratio, curve.radius * ratio);
+  }
+  gl.uniform4f(u.u_deep, BG.deepStart, BG.deepFull, BG.coreRadius, flipState.isFlipped ? -1 : 1);
+  if (curve !== null) {
+    if (!coreState.isNear) {
+      setDeepTurned(curve);
+    }
+    const middle = getCoreShown(curve);
+    gl.uniform3f(u.u_deepMiddle, (middle.x + BG.margin) * ratio, (middle.y + BG.margin) * ratio, coreState.hiding);
+  }
+  gl.uniform2f(u.u_deepTurn, Math.cos(flipState.turn), Math.sin(flipState.turn));
+  const boxes = new Float32Array(12);
+  if (typeof getTownPageBoxes === "function") {
+    getTownPageBoxes().forEach(function (box, slot) {
+      if (box !== null && slot < 3) {
+        boxes.set([(box.x + BG.margin) * ratio, (box.y + BG.margin) * ratio, box.width * ratio, box.height * ratio], slot * 4);
+      }
+    });
+  }
+  gl.uniform4fv(u.u_townBoxes, boxes);
+  for (let slot = 0; slot < 3; slot++) {
+    gl.activeTexture(gl.TEXTURE3 + slot);
+    gl.bindTexture(gl.TEXTURE_2D, swirlState.townTextures[slot]);
+    gl.uniform1i(u["u_town" + slot], 3 + slot);
+  }
+  gl.activeTexture(gl.TEXTURE0);
+}
+
 function setSwirlComposed() {
   // The last step: puts the landscape, rings, rays, sun and moon together
   // (only the part that shows, about a fifth of the picture), then copies
@@ -3135,6 +3805,7 @@ function setSwirlComposed() {
   setTerrainTarget(swirlState.composeTexture);
   gl.useProgram(swirlState.program);
   gl.uniform4f(swirlState.uniforms.u_imageBox, source.x, source.y, source.width, source.height);
+  setCurveUniforms();
   setSunUniform();
   gl.enable(gl.SCISSOR_TEST);
   gl.scissor(box.x, height - box.y - box.height, box.width, box.height);   // (y goes up here)
@@ -3152,6 +3823,16 @@ function setSwirlComposed() {
     (box.viewX + BG.margin) * ratio / swirlState.canvasWidth,
     1 - (box.viewY + BG.margin + swirlCanvas.height) * ratio / height
   );
+  const flip = flipState.isThroughCore ? 1 : getFlipProgress();
+  const across = Math.hypot(swirlCanvas.width, swirlCanvas.height) + 20;
+  gl.uniform4f(
+    swirlState.screenUniforms.u_flip,
+    flipState.x, swirlCanvas.height - flipState.y,
+    flip >= 1 ? 1e5 : flip * flip * (3 - 2 * flip) * across,
+    flipState.isFlipped ? 1 : 0
+  );
+  gl.uniform1f(swirlState.screenUniforms.u_flipSum, 2 * swirlCanvas.height - window.innerHeight);
+  swirlState.drawnFlip = flip;
   gl.uniform2f(swirlState.screenUniforms.u_pixel, ratio / swirlState.canvasWidth, ratio / height);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   setTerrainDone();
@@ -3282,7 +3963,7 @@ function setBackgroundViewFrame() {
     return;
   }
   const view = getViewPoint();
-  if (swirlState.drawnViewX !== null && Math.abs(view.x - swirlState.drawnViewX) < 0.01 && Math.abs(view.y - swirlState.drawnViewY) < 0.01) {
+  if (swirlState.drawnFlip >= 1 && swirlState.drawnViewX !== null && Math.abs(view.x - swirlState.drawnViewX) < 0.01 && Math.abs(view.y - swirlState.drawnViewY) < 0.01) {
     return;
   }
   if (!getIsSwirlAnimating()) {
