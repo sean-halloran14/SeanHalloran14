@@ -597,6 +597,10 @@ body.is-flying { cursor: crosshair; user-select: none; }
   }
   .meters { right: 14px; bottom: 14px; }
 }
+/* The narrowest phones: the shortcuts take three rows. */
+@media (max-width: 359px) {
+  .hint { top: 112px; }
+}
 
 /* ---------- Zoom buttons (zoom.js) ----------
    Bottom left on a computer; on touch screens, just above the joystick. */

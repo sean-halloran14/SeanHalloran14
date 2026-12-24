@@ -576,6 +576,8 @@ function setAvatarMotion(seconds) {
     // A layout jump, not a flight.
     rawX = rawX / rawSpeed * look.maxSpeed;
     rawY = rawY / rawSpeed * look.maxSpeed;
+  } else if (rawSpeed > 0 && typeof setVisitCounted === "function" && typeof getLoopWorldWidth === "function") {
+    setVisitCounted("laps", rawSpeed * step / getLoopWorldWidth());    // (visit-log.js)
   }
   const ease = 1 - Math.exp(-look.motionEase * step);
   sunState.vx += (rawX - sunState.vx) * ease;
@@ -2059,6 +2061,9 @@ function setPanelShown(index) {
   void planetPanel.offsetWidth;
   planetPanel.classList.add("is-popping");
   sunState.panelPlanet = index;
+  if (typeof setVisitOpened === "function") {
+    setVisitOpened("read:" + item.title);
+  }
   planetPanel.querySelector(".planet-panel-close").focus({ preventScroll: true });
 }
 

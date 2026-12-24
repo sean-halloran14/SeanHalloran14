@@ -165,6 +165,9 @@ function setStardustCollected() {
   if (gained > 0) {
     extrasState.stardust = Math.min(EXTRAS.dustMax, extrasState.stardust + gained);
     setStardustMeter(true);
+    if (typeof setVisitCounted === "function") {
+      setVisitCounted("stardust", gained);    // (visit-log.js)
+    }
   }
 }
 
@@ -208,6 +211,9 @@ function setBoost() {
   extrasState.stardust -= EXTRAS.boostCost;
   extrasState.boostUntil = getExtrasSeconds() + EXTRAS.boostTime;
   setStardustMeter(false);
+  if (typeof setVisitCounted === "function") {
+    setVisitCounted("boosts", 1);
+  }
 }
 
 function setBoostKey(event) {

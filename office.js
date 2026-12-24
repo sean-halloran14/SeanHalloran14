@@ -319,6 +319,9 @@ function setOfficeOpen(place) {
   const own = document.querySelector('.planet-list > li[data-icon="' + officeState.place + '"]');
   const title = own ? own.querySelector(".planet-title") : null;
   officeBox.setAttribute("aria-label", "Inside: " + (title ? title.textContent.trim() : "a building"));
+  if (title && typeof setVisitOpened === "function") {
+    setVisitOpened("place:" + title.textContent.trim());    // (visit-log.js)
+  }
   if (typeof setPanelHidden === "function") {
     setPanelHidden();
   }
@@ -418,6 +421,9 @@ function setOfficeDialog(thing) {
   officeDialogLinks.textContent = "";
   if (thing.kind === "station" || thing.kind === "board") {
     officeState.seen.add(thing.item);
+  }
+  if (thing.kind === "station" && typeof setVisitOpened === "function") {
+    setVisitOpened("read:" + getPlanetItem(thing.item).title);
   }
   setOfficeDialogText();
 }

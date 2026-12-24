@@ -14,7 +14,7 @@ lake to the globe's core, through the crust, mantle and outer core, at any angle
 night, there are no buildings and everything (you too) is upside-down until you come back through (`BG.layers`, `BG.coreRadius`). The orb roams freely round the
 screen and the view only pans when it nears an edge; the SH. mark flies it home. No build step.
 
-Files: `index.html`, `styles.css`, `background.js`, `sun.js`, `town.js`, `office.js`, `places.js`, `map.js`, `flight.js`, `extras.js`, `joystick.js`, `zoom.js`, `plain-view.js`, `pointer-effects.js`, `loading.js`, and the project pages in `projects/`.
+Files: `index.html`, `styles.css`, `background.js`, `sun.js`, `town.js`, `office.js`, `places.js`, `map.js`, `flight.js`, `extras.js`, `joystick.js`, `zoom.js`, `plain-view.js`, `pointer-effects.js`, `visit-log.js`, `loading.js`, the "Data I've Tracked About You" page (`your-data.html` and `your-data.js`), and the project pages in `projects/`.
 
 ## Project pages
 
@@ -28,6 +28,24 @@ Files: `index.html`, `styles.css`, `background.js`, `sun.js`, `town.js`, `office
   and `SWITCH_ROUNDS`) and the look in `pipeline-game.css`. Every level can be skipped, and the
   route at the top jumps back to any level already reached. Keep its facts in step with
   `nightly-pipeline.html`.
+
+## Data I've Tracked About You
+
+`your-data.html` ("Your data" in the top bar, also in the plain view) shows visitors what the site has
+counted about them, what their browser tells any site, and a button that clears it. Each visitor sees
+only their own numbers: they're kept in their browser's `localStorage` and never sent anywhere, so
+there are no totals across visitors.
+
+- `visit-log.js` does the counting, on every page (settings in `VISIT`): visits, time on each page,
+  distance flown, stardust, boosts, buildings entered and stations or panels opened. Its counts are
+  named in the comment at its top. To count something new, call `setVisitOpened("group:name")` when
+  something is opened, or `setVisitCounted(name, amount)` for anything that happens while flying: that
+  only adds to a number in memory, and saving waits until something is opened or the page is left.
+- `your-data.js` fills in the page. What the browser gives away is read on the spot and not saved.
+- Anything else the site saves in the browser goes in `VISIT.otherKeys`, so the page shows and clears it too.
+- A new page needs `visit-log.js`, its file name in `VISIT.pages` and its title in `PAGE_TITLES`.
+- The page says exactly what is kept and who else receives something (GitHub Pages and Google Fonts).
+  Keep that true when changing what's counted or adding anything that contacts another server.
 
 ## Fill in your content
 
