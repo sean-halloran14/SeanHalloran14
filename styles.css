@@ -472,36 +472,6 @@ body.is-flying { cursor: crosshair; user-select: none; }
   to { transform: translate(-50%, -100%) rotate(-2deg) scale(1); opacity: 1; }
 }
 
-/* ---------- Layer names (layers.js) ----------
-   Which layer of the globe you've just flown into. */
-.layer-name {
-  --layer-colour: var(--sunset);
-  position: fixed;
-  z-index: 19;
-  top: 84px;
-  left: 50%;
-  width: max-content;
-  max-width: min(320px, calc(100vw - 32px));
-  padding: 8px 16px 9px 14px;
-  border: 3px solid var(--brown-deep);
-  border-left: 9px solid var(--layer-colour);
-  border-radius: 14px;
-  background: var(--cream);
-  color: var(--ink);
-  box-shadow: 4px 4px 0 var(--brown-deep);
-  transform: translateX(-50%) rotate(-1deg);
-  opacity: 0;
-  transition: opacity 0.4s;
-  pointer-events: none;
-}
-.layer-name.is-shown { opacity: 1; }
-.layer-name strong { display: block; font-family: "Space Grotesk", sans-serif; font-weight: 700; line-height: 1.2; }
-.layer-name span { display: block; text-wrap: balance; font-size: 0.82rem; line-height: 1.35; color: var(--ink-soft); }
-.is-plain .layer-name { display: none; }
-@media (prefers-reduced-motion: reduce) {
-  .layer-name { transition: none; }
-}
-
 /* ---------- Planet panel (click) ---------- */
 .planet-panel {
   --planet-colour: var(--sunset);

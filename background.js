@@ -226,7 +226,7 @@ const BG = {
   flipTime: 0.9,           // seconds the orb's somersault takes there
   // The layers inside it (getDeep): how far down each one ends, as a share of
   // the way to the middle. Not to scale: the real crust would be too thin to
-  // see. layers.js names them.
+  // see.
   layers: { lake: 0.24, crust: 0.32, upperMantle: 0.47, lowerMantle: 0.68 },   // (then the outer core, down to coreRadius)
   nightMargin: 0.25,       // coming out in the night, it's at least this far from dusk and dawn (share of the night)
   coreRadius: 0.085,       // the inner core's size (share of the globe's)
